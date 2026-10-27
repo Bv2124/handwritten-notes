@@ -1,4 +1,4 @@
-# Handwritten Notes
+# Write4U
 
 Turn typed text into realistic handwritten A4 pages. Built with Next.js (App Router) and TypeScript.
 

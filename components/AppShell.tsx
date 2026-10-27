@@ -31,13 +31,13 @@ export default function AppShell() {
     <>
       <header className="appbar">
         <div className="brand">
-          <span className="logo" aria-hidden>
-            <Icon name="pen" />
-          </span>
-          <div>
-            <h1>Handwritten notes</h1>
-            <p>{TABS.find((t) => t.id === tab)!.sub}</p>
-          </div>
+          <h1>
+            <picture>
+              <source srcSet="/logo-white.svg" media="(prefers-color-scheme: dark)" />
+              <img src="/logo.svg" alt="Write4U" width={141} height={36} />
+            </picture>
+          </h1>
+          <p>{TABS.find((t) => t.id === tab)!.sub}</p>
         </div>
         <nav className="tabs" role="tablist" aria-label="Sections">
           {TABS.map((t) => (
@@ -57,6 +57,13 @@ export default function AppShell() {
         <PdfTools />
       </div>
       {tab === "settings" && <SettingsPanel prefs={prefs} set={updatePrefs} />}
+
+      <footer className="muted credit">
+        Built by{" "}
+        <a href="https://bv2124.vercel.app/" target="_blank" rel="noopener noreferrer">
+          bv2124.vercel.app
+        </a>
+      </footer>
     </>
   );
 }

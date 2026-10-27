@@ -1,13 +1,14 @@
+/* Brand: ink blue #1D35B8, paper #FBFCFF, rule line #BCD4EE, margin red #E0524B, text #151A3D */
 :root {
-  --bg: #e6e8ec;
+  --bg: #eef1f8;
   --surface: #ffffff;
-  --text: #1b1f2a;
-  --muted: #5b6475;
-  --line: #d5d9e0;
-  --accent: #2445a8;
+  --text: #151a3d;
+  --muted: #5a6180;
+  --line: #dce2ee;
+  --accent: #1d35b8;
   --accent-text: #ffffff;
-  --field: #eef0f4;
-  --accent-soft: #e6ebfb;
+  --field: #f3f5fb;
+  --accent-soft: #e3e9fa;
   --danger: #c0352b;
   --shadow: 0 1px 2px rgba(16, 24, 40, 0.05), 0 8px 24px rgba(16, 24, 40, 0.06);
   color-scheme: light;
@@ -56,21 +57,11 @@ body {
   gap: 16px;
   flex-wrap: wrap;
 }
-.brand { display: flex; align-items: center; gap: 12px; min-width: 0; }
-.brand h1 { font-size: 20px; margin: 0; font-weight: 600; letter-spacing: -0.01em; }
-.brand p { margin: 1px 0 0; color: var(--muted); font-size: 14px; }
-.logo {
-  width: 40px;
-  height: 40px;
-  flex: none;
-  display: grid;
-  place-items: center;
-  border-radius: 12px;
-  color: #fff;
-  background: linear-gradient(135deg, #3a5bd9, #7a4fd6);
-  box-shadow: 0 6px 16px rgba(58, 91, 217, 0.35);
-}
-.logo .icon { width: 20px; height: 20px; }
+.brand { display: flex; align-items: center; gap: 16px; min-width: 0; }
+.brand h1 { margin: 0; line-height: 0; flex: none; }
+.brand h1 img { display: block; height: 36px; width: auto; }
+.brand p { margin: 0; padding-left: 16px; border-left: 1px solid var(--line); color: var(--muted); font-size: 14px; }
+@media (max-width: 560px) { .brand p { display: none; } }
 .tabs {
   display: inline-flex;
   gap: 4px;
@@ -386,6 +377,8 @@ body {
 .choice[aria-pressed="true"] { border-color: var(--accent); outline: 1px solid var(--accent); background: var(--accent-soft); }
 .tool-panel .status { padding-top: 0; }
 .privacy { display: flex; align-items: center; justify-content: center; gap: 6px; margin: 0; }
+.credit { text-align: center; padding: 24px 16px; }
+.credit a { color: var(--accent); }
 
 /* Settings */
 .form-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(240px, 1fr)); gap: 12px 16px; padding: 16px; }
