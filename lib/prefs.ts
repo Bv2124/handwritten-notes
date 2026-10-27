@@ -56,10 +56,10 @@ export const DEFAULT_PRESET: Style = {
 };
 
 export const DEFAULT_PREFS: Prefs = {
-  name: "Vigneshwaran Balasubramanian",
-  regNo: "242MCAN0334",
-  university: "Bharathiar University",
-  department: "Distance Education",
+  name: "Testusername",
+  regNo: "Test002",
+  university: "xyz university",
+  department: "abc department",
   presetName: "Exam answer sheet",
   preset: DEFAULT_PRESET,
 };

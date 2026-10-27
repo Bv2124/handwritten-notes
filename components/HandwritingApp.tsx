@@ -306,7 +306,7 @@ export default function HandwritingApp({ prefs }: { prefs: Prefs }) {
     setStatus("Your handwriting font was removed.");
   }
 
-  // e.g. 242MCAN0334_DIP_Assignment 1
+  // e.g. Test002_DIP_Assignment 1
   const fileBase = [prefs.regNo, s.title.subject, s.title.exam.replace(/\s*-\s*/g, " ")]
     .map((x) => x.trim())
     .filter(Boolean)
