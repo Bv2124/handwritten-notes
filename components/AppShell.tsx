@@ -7,6 +7,8 @@ import PdfTools from "./PdfTools";
 import SettingsPanel from "./SettingsPanel";
 import Icon from "./Icon";
 
+const SPLASH_MS = 6000; // one full play of write4u-2-write-name-transparent.gif
+
 type Tab = "write" | "pdf" | "settings";
 
 const TABS: { id: Tab; label: string; icon: Parameters<typeof Icon>[0]["name"]; sub: string }[] = [
@@ -18,13 +20,21 @@ const TABS: { id: Tab; label: string; icon: Parameters<typeof Icon>[0]["name"]; 
 export default function AppShell() {
   const [tab, setTab] = useState<Tab>("write");
   const [prefs, setPrefs] = useState<Prefs>(DEFAULT_PREFS);
-  // Opening splash: part of the server HTML so it shows before the app code arrives, then fades out.
-  const [splash, setSplash] = useState<"show" | "fade" | "gone">("show");
+  // Opening splash. The GIF is only attached after the page has mounted and its clock starts when it has
+  // loaded, so it always plays from its first frame to its last (150 frames, 6 s) before fading out.
+  const [splash, setSplash] = useState<"wait" | "play" | "fade" | "gone">("wait");
+  useEffect(() => setSplash("play"), []);
   useEffect(() => {
-    const fade = setTimeout(() => setSplash("fade"), 2000);
-    const gone = setTimeout(() => setSplash("gone"), 2500);
-    return () => (clearTimeout(fade), clearTimeout(gone));
-  }, []);
+    if (splash !== "fade") return;
+    const t = setTimeout(() => setSplash("gone"), 500);
+    return () => clearTimeout(t);
+  }, [splash]);
+  const [gifLoaded, setGifLoaded] = useState(false);
+  useEffect(() => {
+    if (!gifLoaded) return;
+    const t = setTimeout(() => setSplash((s) => (s === "gone" ? s : "fade")), SPLASH_MS);
+    return () => clearTimeout(t);
+  }, [gifLoaded]);
 
   // Read saved settings after the first client render (avoids a hydration mismatch).
   useEffect(() => setPrefs(loadPrefs()), []);
@@ -37,8 +47,10 @@ export default function AppShell() {
   return (
     <>
       {splash !== "gone" && (
-        <div className="splash" data-fade={splash === "fade"} role="presentation">
-          <img src="/gif/transparent/write4u-2-write-name-transparent.gif" alt="Write4U" />
+        <div className="splash" data-fade={splash === "fade"} role="presentation" onClick={() => setSplash("fade")}>
+          {splash !== "wait" && (
+            <img src="/gif/transparent/write4u-2-write-name-transparent.gif" alt="Write4U" onLoad={() => setGifLoaded(true)} />
+          )}
         </div>
       )}
       <header className="appbar">
