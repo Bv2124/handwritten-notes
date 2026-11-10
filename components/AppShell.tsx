@@ -86,7 +86,7 @@ export default function AppShell() {
 
       <footer className="site-foot">
         <span>
-          © {new Date().getFullYear()} Write4U · Built by
+          © {new Date().getFullYear()} Write4U · Built by ·
         </span>
         <a className="maker" href="https://bv2124.vercel.app/" target="_blank" rel="noopener noreferrer" aria-label="BV2124, opens in a new tab">
           Bv2124
