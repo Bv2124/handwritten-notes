@@ -40,30 +40,58 @@ function mathRuns(s: string, bold: boolean, out: Run[]) {
 /** `**bold**` and `$math$` inline markup. */
 export function parseInline(s: string, bold = false): Run[] {
   const runs: Run[] = [];
-  s.split("**").forEach((part, i) => {
-    const b = bold || i % 2 === 1;
-    const segs = part.split("$");
-    // An unpaired "$" (e.g. "$5") stays literal text.
-    const tail = segs.length % 2 === 0 ? "$" + segs.pop() : "";
-    segs.forEach((seg, j) => {
-      if (j % 2 === 1) mathRuns(seg, b, runs);
-      else if (seg) runs.push({ text: seg, bold: b });
+  // Math first, so "**$x$**" and "$**x**$" both work; bold state carries across math.
+  const segs = s.split("$");
+  // An unpaired "$" (e.g. "$5") stays literal text.
+  if (segs.length % 2 === 0) {
+    const last = segs.pop()!;
+    segs[segs.length - 1] += "$" + last;
+  }
+  let b = false;
+  segs.forEach((seg, j) => {
+    if (j % 2 === 1) return mathRuns(seg.split("**").join(""), bold || b, runs);
+    seg.split("**").forEach((part, k) => {
+      if (k > 0) b = !b;
+      if (part) runs.push({ text: part, bold: bold || b });
     });
-    if (tail) runs.push({ text: tail, bold: b });
   });
   return runs;
 }
 
-const isSepRow = (l: string) => /^[|\s:-]+$/.test(l) && l.includes("--");
+/** A line-style marker at the start of a line ("::center ", "# ", "1. ", "* ", ...), as the parser reads them. */
+export const LINE_PREFIX = /^(::center\s*|#{1,3}\s+|=>\s*|\*\s+|\d+\.(?:\s+|$)|[a-z]\)\s+|\((?:[ivx]+|[a-z])\)\s+)/;
+
+/**
+ * Repairs markers that would otherwise be written out as text, e.g. from toolbar clicks in an odd order:
+ * "**::center X**" -> "::center **X**", "::center ::center X" -> "::center X", stray "::center" mid-line dropped.
+ */
+export function normalizeLine(line: string): string {
+  let m: RegExpMatchArray | null;
+  // "# ---page", "**---page**": still a page break. Anywhere else "---page" is never meant as words.
+  if (line.includes("---page")) {
+    if (line.replace(/::center|#{1,3}|=>|\*|\$|\s/g, "") === "---page") return "---page";
+    line = line.replace(/---page/g, "");
+  }
+  // "***", "****", "$$": empty or odd mark runs would leave a stray "*" or "$"; keep only what toggles bold.
+  line = line.replace(/\$\$/g, "").replace(/\*{3,}/g, (r) => (Math.floor(r.length / 2) % 2 ? "**" : "")).trim();
+  while ((m = line.match(/^((?:\*\*|\$)(?:\*\*|\$|\s)*)(::center\s*|#{1,3}\s+|=>\s*|\*\s+|\d+\.\s+)(.*)$/))) line = m[2] + m[1] + m[3];
+  const p = line.match(LINE_PREFIX)?.[0] ?? "";
+  let rest = line.slice(p.length);
+  // Dragged-in markers right after the first one, possibly inside bold again.
+  if (p) while ((m = rest.match(/^((?:\*\*|\$|\s)*)(::center\s*|#{1,3}(?:\s+|$)|=>\s*|\*(?:\s+|$))(.*)$/))) rest = m[1] + m[3];
+  return p + rest.replace(/\s*::center\s*/g, " ").replace(/^ | $/g, "");
+}
+
+const isSepRow =(l: string) => /^[|\s:-]+$/.test(l) && l.includes("--");
 const cells = (row: string) =>
-  row.trim().replace(/^\|/, "").replace(/\|$/, "").split("|").map((c) => parseInline(c.trim()));
+  row.trim().replace(/^\|/, "").replace(/\|$/, "").split("|").map((c) => parseInline(c.replace(/::center\s*/g, "").trim()));
 
 export function parseText(text: string): Block[] {
   const lines = text.replace(/\r/g, "").split("\n");
   const blocks: Block[] = [];
   for (let i = 0; i < lines.length; i++) {
     const raw = lines[i];
-    const line = raw.trim();
+    const line = normalizeLine(raw.trim());
     let m: RegExpMatchArray | null;
 
     if (line.startsWith("|")) {
@@ -98,7 +126,7 @@ export function parseText(text: string): Block[] {
     else if ((m = line.match(/^=>\s*(.*)$/))) blocks.push({ type: "arrowbullet", runs: parseInline(m[1]) });
     else if ((m = line.match(/^!\[[^\]]*\]\((\S+)\)$/))) blocks.push({ type: "image", src: m[1] });
     else if (/^\$[^$]+\$$/.test(line)) blocks.push({ type: "formula", runs: parseInline(line) });
-    else blocks.push({ type: "text", runs: parseInline(raw.trimEnd()) });
+    else blocks.push({ type: "text", runs: parseInline(line === raw.trim() ? raw.trimEnd() : line) });
   }
   return blocks;
 }

@@ -26,6 +26,7 @@ import { EXAM_TEXT } from "@/lib/samples/exam";
 import { DIP_TEXT } from "@/lib/samples/dip";
 import { pdfFirstPage, pdfToText } from "@/lib/pdfImport";
 import { PAPERS, type Prefs } from "@/lib/prefs";
+import { TOOLS, type Edit } from "@/lib/format";
 import StyleControls from "./StyleControls";
 
 type Settings = {
@@ -299,6 +300,18 @@ export default function HandwritingApp({ prefs }: { prefs: Prefs }) {
     }
   }
 
+  // Runs a toolbar edit on the editor's selection, then puts the selection back.
+  function applyEdit(fn: (text: string, start: number, end: number) => Edit) {
+    const ed = editorRef.current;
+    if (!ed) return;
+    const out = fn(s.text, ed.selectionStart, ed.selectionEnd);
+    update({ text: out.text });
+    requestAnimationFrame(() => {
+      ed.focus();
+      ed.setSelectionRange(out.start, out.end);
+    });
+  }
+
   function removeCustomFont() {
     forgetCustomFont();
     setCustomCount(0);
@@ -340,6 +353,13 @@ export default function HandwritingApp({ prefs }: { prefs: Prefs }) {
             <h2 id="edit-h">Your text</h2>
             <span className="muted">{words} {words === 1 ? "word" : "words"}</span>
           </div>
+          <div className="toolbar" role="toolbar" aria-label="Formatting">
+            {TOOLS.map(([label, title, fn]) => (
+              <button key={label} className="btn small" title={title} onMouseDown={(e) => e.preventDefault()} onClick={() => applyEdit(fn)}>
+                {label}
+              </button>
+            ))}
+          </div>
           <textarea
             ref={editorRef}
             className="editor"
@@ -349,12 +369,15 @@ export default function HandwritingApp({ prefs }: { prefs: Prefs }) {
             aria-label="Text to convert"
             placeholder="Type or paste your notes here…"
           />
-          <div className="hint">
-            <span>
+          <details className="hint-help">
+            <summary>Typing shortcuts</summary>
+            <p>
               <code>#</code> heading, <code>##</code> section, <code>::center</code>, <code>1.</code>/<code>a)</code> items,{" "}
               <code>*</code>/<code>=&gt;</code> bullets, <code>| a | b |</code> tables, <code>$x_1 (+) y^2$</code> math,{" "}
               <code>---page</code> new page, <code>**bold**</code>, paste an image.
-            </span>
+            </p>
+          </details>
+          <div className="hint">
             <span className="row">
               <button className="btn small" onClick={() => update({ text: EXAM_TEXT })}>
                 Load exam example
@@ -387,7 +410,7 @@ export default function HandwritingApp({ prefs }: { prefs: Prefs }) {
             </div>
           </div>
 
-          <details className="options" open>
+          <details className="options">
             <summary>Options</summary>
             <div className="controls">
               <label className="ctl">

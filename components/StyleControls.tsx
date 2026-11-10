@@ -36,7 +36,7 @@ export default function StyleControls({ v, set }: { v: Style; set: (patch: Parti
       <div className="ctl">
         Look
         <div className="seg" role="group" aria-label="Look">
-          {(["print", "photo", "scan"] as Look[]).map((l) => (
+          {(["print", "photo", "scan", "phone"] as Look[]).map((l) => (
             <button key={l} aria-pressed={v.look === l} onClick={() => set({ look: l })}>
               {l[0].toUpperCase() + l.slice(1)}
             </button>

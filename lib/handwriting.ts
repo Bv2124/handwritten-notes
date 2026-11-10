@@ -1,29 +1,30 @@
 // Turns plain text into handwritten-looking A4 pages drawn on <canvas>.
-// Each letter is drawn on its own with a small random tilt, bounce and size change,
-// and each line drifts slightly. A seeded random generator keeps results stable
+// Each letter is drawn on its own; tilt, height and size drift slowly along the line (not letter by letter),
+// lines slope and bend, and the finished ink is bent a little so no two copies of a letter match.
+// Randomness is seeded per line and per page, so editing one line leaves the rest of the document as it was
 // until the user asks for a new variation.
 // Text is parsed into blocks (parse.ts), drawn onto a transparent ink layer per page,
 // then composited onto paper and finished with the chosen look.
 
-import { parseText, type Block, type Run, type Sym } from "./parse";
-import { pageHand, type PageHand } from "./pageHand";
-import type { Identity } from "./prefs";
+import { parseText, type Block, type Run, type Sym } from "./parse.ts";
+import { pageHand, sway, wander, type PageHand } from "./pageHand.ts";
+import type { Identity } from "./prefs.ts";
 
 export const PAGE_W = 1240; // A4 at 150 dpi
 export const PAGE_H = 1754;
 
-const MARGIN_L = 140;
-const MARGIN_R = PAGE_W - 100;
-const MARGIN_T = 150;
-const MARGIN_B = PAGE_H - 120;
-// Answer-sheet box, traced by hand on each page.
-const BOX_L = 60;
-const BOX_R = PAGE_W - 60;
-const BOX_T = 60;
-const BOX_B = PAGE_H - 90;
+const MARGIN_L = 95;
+const MARGIN_R = PAGE_W - 80;
+const MARGIN_T = 185;
+const MARGIN_B = PAGE_H - 185;
+// Answer-sheet box, ruled in pencil on each page.
+const BOX_L = 45;
+const BOX_R = PAGE_W - 45;
+const BOX_T = 150;
+const BOX_B = PAGE_H - 140;
 
 export type Paper = "plain" | "box";
-export type Look = "print" | "photo" | "scan";
+export type Look = "print" | "photo" | "scan" | "phone";
 
 export interface RenderOptions {
   text: string;
@@ -155,11 +156,101 @@ function speckPattern(ctx: CanvasRenderingContext2D) {
   return ctx.createPattern(speckTile, "repeat")!;
 }
 
-function drawPaper(g: CanvasRenderingContext2D) {
+/** Answer-sheet border ruled in pencil: straight strokes, corners slightly out of square, ends overshooting. */
+function traceBox(g: CanvasRenderingContext2D, r: () => number) {
+  const j = () => (r() - 0.5) * 8;
+  const c = [
+    [BOX_L + j(), BOX_T + j()],
+    [BOX_R + j(), BOX_T + j()],
+    [BOX_R + j(), BOX_B + j()],
+    [BOX_L + j(), BOX_B + j()],
+  ];
+  g.save();
+  g.strokeStyle = "#2b2b2b";
+  g.lineWidth = 1.6;
+  g.globalAlpha = 0.85;
+  g.lineCap = "round";
+  for (let k = 0; k < 4; k++) {
+    const [ax, ay] = c[k];
+    const [bx, by] = c[(k + 1) % 4];
+    const len = Math.hypot(bx - ax, by - ay);
+    const ux = (bx - ax) / len;
+    const uy = (by - ay) / len;
+    const o1 = r() * 10;
+    const o2 = r() * 10;
+    g.beginPath();
+    g.moveTo(ax - ux * o1, ay - uy * o1);
+    g.lineTo(bx + ux * o2, by + uy * o2);
+    g.stroke();
+  }
+  g.restore();
+}
+
+function drawPaper(g: CanvasRenderingContext2D, r: () => number) {
   g.fillStyle = "#fdfdfb";
   g.fillRect(0, 0, PAGE_W, PAGE_H);
+  g.save();
+  g.translate(-r() * 256, -r() * 256); // each sheet gets its own grain, not the same tile in the same place
   g.fillStyle = noisePattern(g);
+  g.fillRect(0, 0, PAGE_W + 256, PAGE_H + 256);
+  g.restore();
+}
+
+/**
+ * Bends a page's ink: rows slide sideways and columns up and down along smooth waves, so every copy of a
+ * letter comes out a slightly different shape while joined strokes stay joined. Then the pen runs lighter
+ * in a few patches. Returns a new canvas.
+ */
+function warpInk(src: HTMLCanvasElement, r: () => number, m: number) {
+  const mid = blankPage();
+  const out = blankPage();
+  const a = mid.getContext("2d")!;
+  const b = out.getContext("2d")!;
+  const dx = sway(r, m);
+  const dy = sway(r, m);
+  for (let y = 0; y < PAGE_H; y++) a.drawImage(src, 0, y, PAGE_W, 1, dx(y), y, PAGE_W, 1);
+  for (let x = 0; x < PAGE_W; x++) b.drawImage(mid, x, 0, 1, PAGE_H, x, dy(x), 1, PAGE_H);
+  b.globalCompositeOperation = "destination-out";
+  for (let i = 0; i < 5; i++) {
+    const cx = r() * PAGE_W;
+    const cy = r() * PAGE_H;
+    const fade = b.createRadialGradient(cx, cy, 0, cx, cy, 150 + r() * 350);
+    fade.addColorStop(0, `rgba(0,0,0,${r() * 0.22 * m})`);
+    fade.addColorStop(1, "rgba(0,0,0,0)");
+    b.fillStyle = fade;
+    b.fillRect(0, 0, PAGE_W, PAGE_H);
+  }
+  return out;
+}
+
+/** Phone photo: the sheet seen slightly from its near edge, so the far (top) edge is narrower and softer, on a desk. Returns a new canvas. */
+function photoShot(src: HTMLCanvasElement, r: () => number) {
+  const c = blankPage();
+  const g = c.getContext("2d")!;
+  g.fillStyle = "rgb(58,52,46)"; // desk showing past the far corners
   g.fillRect(0, 0, PAGE_W, PAGE_H);
+  const narrow = 0.012 + r() * 0.018;
+  const lean = (r() - 0.5) * 0.012;
+  for (let y = 0; y < PAGE_H; y++) {
+    const far = 1 - y / PAGE_H;
+    const w = PAGE_W * (1 - narrow * far);
+    g.drawImage(src, 0, y, PAGE_W, 1, (PAGE_W - w) / 2 + lean * far * PAGE_H, y, w, 1);
+  }
+  if (hasFilter()) {
+    const soft = blankPage();
+    const s = soft.getContext("2d")!;
+    s.filter = "blur(1.4px)";
+    s.drawImage(c, 0, 0);
+    s.filter = "none";
+    s.globalCompositeOperation = "destination-in";
+    const fade = s.createLinearGradient(0, 0, 0, PAGE_H * 0.6);
+    fade.addColorStop(0, "rgba(0,0,0,1)");
+    fade.addColorStop(1, "rgba(0,0,0,0)");
+    s.fillStyle = fade;
+    s.fillRect(0, 0, PAGE_W, PAGE_H);
+    g.drawImage(soft, 0, 0);
+  }
+  return c;
 }
 
 function photoFinish(g: CanvasRenderingContext2D, r: () => number) {
@@ -245,6 +336,43 @@ function scanFinish(src: HTMLCanvasElement, r: () => number) {
   return c;
 }
 
+/** Phone scanner app: white page, boosted colour, a small turn and dark wedges in a corner or two. Returns a new canvas. */
+function phoneFinish(src: HTMLCanvasElement, r: () => number) {
+  const c = blankPage();
+  const g = c.getContext("2d")!;
+  g.fillStyle = "#fff";
+  g.fillRect(0, 0, PAGE_W, PAGE_H);
+  g.save();
+  g.translate(PAGE_W / 2, PAGE_H / 2);
+  g.rotate(((r() < 0.5 ? -1 : 1) * (0.2 + r() * 0.4) * Math.PI) / 180);
+  g.translate(-PAGE_W / 2, -PAGE_H / 2);
+  if (hasFilter()) g.filter = "contrast(1.15) saturate(1.2)";
+  g.drawImage(src, 0, 0);
+  g.restore();
+  const first = Math.floor(r() * 4);
+  const corners = r() < 0.5 ? [first] : [first, (first + 1 + Math.floor(r() * 3)) % 4];
+  for (const k of corners) {
+    const sx = k % 2 ? -1 : 1; // 0 top-left, 1 top-right, 2 bottom-left, 3 bottom-right
+    const sy = k > 1 ? -1 : 1;
+    const ox = k % 2 ? PAGE_W : 0;
+    const oy = k > 1 ? PAGE_H : 0;
+    const a = 20 + r() * 40;
+    const b = 8 + r() * 17;
+    g.save();
+    g.fillStyle = "#111";
+    g.shadowColor = "#000";
+    g.shadowBlur = 6;
+    g.beginPath();
+    g.moveTo(ox, oy);
+    g.lineTo(ox + sx * a, oy);
+    g.lineTo(ox, oy + sy * b);
+    g.closePath();
+    g.fill();
+    g.restore();
+  }
+  return c;
+}
+
 type Mark = Sym | "star";
 type Tok = { space: number } | { word: string; bold: boolean; v?: "sub" | "sup"; sym?: Sym };
 
@@ -267,7 +395,14 @@ export async function renderPages(o: RenderOptions): Promise<HTMLCanvasElement[]
   const px = Math.round(base * o.scale);
   const lh = Math.round(base * o.gap);
   let m = o.mess; // grows on later pages as the hand tires
-  const r = seededRandom(o.seed);
+  // Every line and page gets its own random stream, so editing one line doesn't reshuffle the others.
+  const rng = (salt: number, i: number) => seededRandom(o.seed + Math.imul(i + 1, salt));
+  let r = rng(0x85ebca6b, 0);
+  let lineNo = 0;
+  // Tilt, height and size of the letters, drifting along the line.
+  let tilt = wander(r);
+  let bob = wander(r);
+  let grow = wander(r);
   const fams = [o.family, ...(o.variants ?? [])];
 
   try {
@@ -307,20 +442,22 @@ export async function renderPages(o: RenderOptions): Promise<HTMLCanvasElement[]
   let hand!: PageHand; // this page's sitting: size, slant, spacing, ink, margins
   let bottom = MARGIN_B; // where this page's writing stops
   let lineEnd = MARGIN_R; // where this line wraps; real lines end unevenly
+  let lead = lh; // drop to the next line, decided when this line starts
+  const hardEnd = o.paper === "box" ? BOX_R - 12 : MARGIN_R + 30; // ink never goes past this
   const firstY = MARGIN_T + lh - lh * 0.14;
 
   const newPage = () => {
     const c = blankPage();
     ctx = c.getContext("2d")!;
     inks.push(c);
+    r = rng(0x85ebca6b, inks.length);
     hand = pageHand(r, o.mess, inks.length - 1);
     m = hand.mess;
     y = firstY + hand.top * lh;
     bottom = MARGIN_B - hand.bottom * lh;
     dirty = false;
-    pageSlope = (r() - 0.5) * 0.008 * m;
+    pageSlope = (r() - 0.5) * 0.006 * m;
     creep = (r() - 0.3) * 40 * m;
-    if (o.paper === "box") traceBox();
     if (o.frame) {
       ctx.save();
       ctx.lineWidth = 2;
@@ -330,20 +467,32 @@ export async function renderPages(o: RenderOptions): Promise<HTMLCanvasElement[]
     }
   };
   const startLine = (indent = 0) => {
+    r = rng(0x9e3779b9, ++lineNo);
     x = x0 = MARGIN_L + hand.left + indent + (r() - 0.5) * 10 * m + creep * ((y - firstY) / (MARGIN_B - firstY));
-    lineEnd = MARGIN_R + r() * Math.min(30, px * 0.5) * m;
-    slope = pageSlope + (r() - 0.5) * 0.01 * m;
-    driftA = r() * 0.05 * m;
+    lineEnd = MARGIN_R + (r() - 0.5) * 30 * m;
+    slope = pageSlope + (r() - 0.5) * 0.008 * m;
+    driftA = r() * 0.08 * m;
     driftPh = r() * Math.PI * 2;
+    lead = lh * hand.gap * (1 + (r() - 0.5) * 0.08 * m);
+    tilt = wander(r);
+    bob = wander(r);
+    grow = wander(r);
   };
   let ul = 0; // font size of the block being underlined, 0 = off
+  /** Underlines what was written on this line; the stroke starts and stops a little off the text. */
+  const underline = () => {
+    if (!ul || x <= x0) return;
+    const a = x0 + (r() - 0.6) * 14 * m;
+    const b = x + (r() - 0.4) * 14 * m;
+    inkLine(a, baseY(a) + ul * 0.18, b, baseY(b) + ul * 0.18);
+  };
   const nextLine = (indent = 0) => {
-    if (ul && x > x0) inkLine(x0, baseY(x0) + ul * 0.18, x, baseY(x) + ul * 0.18);
-    y += lh * hand.gap * (1 + (r() - 0.5) * 0.08 * m);
+    underline();
+    y += lead;
     startLine(indent);
   };
   const indent = (d: number) => {
-    x0 += d;
+    x0 += d * (1 + (r() - 0.5) * 0.3 * m); // indents are judged by eye
     x = x0;
   };
   // Pages are made lazily so a trailing line break never leaves an empty page.
@@ -363,38 +512,41 @@ export async function renderPages(o: RenderOptions): Promise<HTMLCanvasElement[]
   };
   const markW = (s: Mark, p: number) => p * (s === "arrow" ? 0.95 : s === "xor" ? 0.75 : 0.5);
 
-  const drawWord = (word: string, p: number, bold: boolean, dy = 0, blobs = true) => {
+  const drawWord = (word: string, p: number, bold: boolean, dy = 0) => {
     ensure();
     setFont(p);
-    const pressure = 1 - r() * 0.12 * m; // uneven ink density per word
-    if (blobs && r() < 0.4 * m) {
-      // Ballpoint pen-down blob at the start of a word.
-      ctx.globalAlpha = 0.5;
-      ctx.beginPath();
-      ctx.ellipse(x + p * 0.04, baseY(x) + dy - p * (0.05 + r() * 0.3), Math.max(1.2, p * 0.03), Math.max(1, p * 0.022), r() * 3, 0, Math.PI * 2);
-      ctx.fill();
-      ctx.globalAlpha = 1;
-    }
+    const track = 1 + (r() - 0.5) * 0.06 * m; // a whole word comes out a little tight or loose
+    const alpha = (o.look === "photo" ? 0.9 : 0.97) * hand.ink; // one density per page; warpInk adds the uneven patches
+    const hop = (r() - 0.5) * 0.22 * p * m; // the whole word sits a little above or below the line
+    const big = 1 + (r() - 0.5) * 0.2 * m; // and is written a little bigger or smaller
+    const heavy = r() < 0.2 * m; // some words are pressed harder
+    let off = 0;
+    let fi = 0;
     for (let i = 0; i < word.length; i++) {
-      const off = ctx.measureText(word.slice(0, i)).width;
-      const cx = x + off + (r() - 0.5) * p * 0.04 * m;
-      const cy = baseY(x + off) + dy + (r() - 0.5) * p * 0.08 * m;
+      // Uploaded variants: a doubled letter never gets the same drawing twice.
+      const pick = Math.floor(r() * fams.length);
+      fi = word[i] === word[i - 1] && pick === fi ? (pick + 1) % fams.length : pick;
+      ctx.font = `${p * hand.size}px ${fams[fi]}, cursive`;
+      const cx = x + off * track * big + (r() - 0.5) * p * 0.02 * m;
+      // Mostly slow drift shared with the neighbouring letters, plus a little shake of its own.
+      const cy = baseY(x + off) + dy + hop + (bob() * 0.08 + (r() - 0.5) * 0.02) * p * m;
       ctx.save();
       ctx.translate(cx, cy);
       ctx.transform(1, 0, -hand.skew, 1, 0, 0); // lean the top of the letter forward
-      ctx.rotate((r() - 0.5) * 0.14 * m);
-      const s = 1 + (r() - 0.5) * 0.09 * m;
+      ctx.rotate((tilt() * 0.05 + (r() - 0.5) * 0.03) * m);
+      const s = (1 + (grow() * 0.06 + (r() - 0.5) * 0.02) * m) * big;
       ctx.scale(s, s);
-      ctx.globalAlpha = ((o.look === "photo" ? 0.86 : 0.93) + r() * 0.07) * pressure * hand.ink;
-      if (fams.length > 1) ctx.font = `${p * hand.size}px ${fams[Math.floor(r() * fams.length)]}, cursive`;
+      ctx.globalAlpha = alpha;
       ctx.fillText(word[i], 0, 0);
-      if (bold) {
-        ctx.lineWidth = Math.max(1, p * 0.04);
+      if (bold || heavy) {
+        ctx.lineWidth = bold ? Math.max(1, p * 0.04) : p * 0.008;
         ctx.strokeText(word[i], 0, 0);
       }
       ctx.restore();
+      // Advance by the font this letter was drawn in; a single font keeps its kerning.
+      off = fams.length > 1 ? off + ctx.measureText(word[i]).width : ctx.measureText(word.slice(0, i + 1)).width;
     }
-    return ctx.measureText(word).width;
+    return off * track * big;
   };
 
   const pen = (x1: number, y1: number, x2: number, y2: number) => {
@@ -430,27 +582,6 @@ export async function renderPages(o: RenderOptions): Promise<HTMLCanvasElement[]
     ctx.stroke();
     ctx.restore();
   };
-
-  /** Answer-sheet border, one stroke per side; corners jitter and strokes overshoot like a hand-ruled box. */
-  function traceBox() {
-    const j = () => (r() - 0.5) * 6;
-    const c = [
-      [BOX_L + j(), BOX_T + j()],
-      [BOX_R + j(), BOX_T + j()],
-      [BOX_R + j(), BOX_B + j()],
-      [BOX_L + j(), BOX_B + j()],
-    ];
-    for (let k = 0; k < 4; k++) {
-      const [ax, ay] = c[k];
-      const [bx, by] = c[(k + 1) % 4];
-      const len = Math.hypot(bx - ax, by - ay);
-      const ux = (bx - ax) / len;
-      const uy = (by - ay) / len;
-      const o1 = r() * 6;
-      const o2 = r() * 8;
-      inkLine(ax - ux * o1, ay - uy * o1, bx + ux * o2, by + uy * o2);
-    }
-  }
 
   /** Question breaker: a double rule across the current line, joining the box sides when there is a box. */
   const breaker = () => {
@@ -504,7 +635,7 @@ export async function renderPages(o: RenderOptions): Promise<HTMLCanvasElement[]
   };
   const drawTok = (tk: Exclude<Tok, { space: number }>, p: number) => {
     if (tk.sym) return drawMark(tk.sym, p);
-    if (tk.v) return drawWord(tk.word, subSize(p), tk.bold, tk.v === "sub" ? p * 0.2 : -p * 0.4, false);
+    if (tk.v) return drawWord(tk.word, subSize(p), tk.bold, tk.v === "sub" ? p * 0.2 : -p * 0.4);
     return drawWord(tk.word, p, tk.bold);
   };
   const lineW = (toks: Tok[], p: number) =>
@@ -517,7 +648,7 @@ export async function renderPages(o: RenderOptions): Promise<HTMLCanvasElement[]
     const gap = spaceW(p);
     if (x + ctx.measureText(part).width + gap + w > lineEnd) return;
     const x1 = x;
-    x += drawWord(part, p, bold, 0, false);
+    x += drawWord(part, p, bold);
     const mid = (xx: number) => baseY(xx) - p * 0.28;
     inkLine(x1 - 3, mid(x1) + (r() - 0.5) * 4, x + 3, mid(x) + (r() - 0.5) * 4);
     if (r() < 0.4) inkLine(x1 - 2, mid(x1) + 5 + (r() - 0.5) * 4, x + 4, mid(x) - 3 + (r() - 0.5) * 4);
@@ -533,10 +664,20 @@ export async function renderPages(o: RenderOptions): Promise<HTMLCanvasElement[]
         continue;
       }
       const w = tokW(tk, p);
-      const sw = spaceW(p) * pending * hand.space * (1 + (r() - 0.5) * 0.6 * m);
+      // Gaps are wide, and now and then much wider; a neat hand (mess 0) keeps the font's own space.
+      const sw = spaceW(p) * pending * hand.space * (m ? 1.5 + r() * r() * 2.2 * m : 1);
       // Only break at spaces, so "k_1," or "**bold**," never splits from its neighbour.
-      if (x > x0 && pending && x + sw + w > lineEnd) nextLine(rest);
-      else x += sw;
+      if (x > x0 && pending && x + sw + w > lineEnd) {
+        // The word doesn't fit. Often the hand writes it anyway, smaller, up to the edge.
+        const q = (hardEnd - x - sw * 0.6) / w;
+        if (m && !tk.sym && !tk.v && q >= 0.72 && r() < 0.6) {
+          x += sw * 0.6;
+          x += drawWord(tk.word, p * Math.min(1, q) * 0.92, tk.bold);
+          pending = 0;
+          continue;
+        }
+        nextLine(rest);
+      } else x += sw;
       // About one slip a page at default messiness.
       if (slips && !tk.sym && !tk.v && /^[a-z]{4,}/i.test(tk.word) && r() < 0.008 * m) slip(tk.word, p, tk.bold, w);
 
@@ -564,7 +705,7 @@ export async function renderPages(o: RenderOptions): Promise<HTMLCanvasElement[]
   const ulFlow = (toks: Tok[], p: number, rest: number, on: boolean, slips = false) => {
     ul = on ? p : 0;
     flow(toks, p, rest, slips && !on); // headings and underlined questions are copied carefully
-    if (ul && x > x0) inkLine(x0, baseY(x0) + ul * 0.18, x, baseY(x) + ul * 0.18);
+    underline();
     ul = 0;
   };
 
@@ -639,7 +780,8 @@ export async function renderPages(o: RenderOptions): Promise<HTMLCanvasElement[]
       cells.forEach((ls, c) => {
         ls.forEach((toks, li) => {
           y = top + pad + p * 0.85 + li * lineH;
-          x = x0 = colX[c] + (widths[c] - lineW(toks, p)) / 2 + (r() - 0.5) * 4 * m;
+          // Centred by eye: a hand lands somewhere between the left of the cell and its middle.
+          x = x0 = colX[c] + pad + (widths[c] - pad * 2 - lineW(toks, p)) * (0.5 - 0.5 * m * r()) + (r() - 0.5) * 4 * m;
           slope = (r() - 0.5) * 0.006 * m;
           driftA = 0;
           let pending = 0;
@@ -745,7 +887,8 @@ export async function renderPages(o: RenderOptions): Promise<HTMLCanvasElement[]
         }
         if (!b.runs.length) seenQuestion = true;
         asked = true;
-        ulFlow([{ word: b.label, bold: false }, { space: 1 }, ...tokens(b.runs)], px, px * 0.9, !!o.underline && b.runs.length > 0, !!o.slips);
+        indent(px * 1.2);
+        ulFlow([{ word: b.label, bold: false }, { space: 1 }, ...tokens(b.runs)], px, 0,!!o.underline && b.runs.length > 0, !!o.slips);
         return end();
       case "subitem":
         indent(px * 2.2);
@@ -789,6 +932,7 @@ export async function renderPages(o: RenderOptions): Promise<HTMLCanvasElement[]
   if (o.pageNumbers) {
     // Written in the same hand, a little off-centre and tilted.
     inks.forEach((ink, i) => {
+      r = rng(0x27d4eb2f, i);
       const g = ink.getContext("2d")!;
       g.save();
       g.font = `${Math.round(px * 0.85)}px ${o.family}, cursive`;
@@ -802,14 +946,42 @@ export async function renderPages(o: RenderOptions): Promise<HTMLCanvasElement[]
     });
   }
 
-  return inks.map((ink) => {
+  return inks.map((ink, i) => {
+    const fr = rng(0xc2b2ae35, i);
     const c = blankPage();
     const g = c.getContext("2d")!;
-    drawPaper(g);
-    if (o.look === "scan") scanTint(g, r);
-    g.drawImage(ink, 0, 0);
-    if (o.look === "photo") photoFinish(g, r);
-    return o.look === "scan" ? scanFinish(c, r) : c;
+    if (o.look === "phone") {
+      g.fillStyle = "#fff";
+      g.fillRect(0, 0, PAGE_W, PAGE_H);
+      // The writing on the back of the sheet shows through faintly, mirrored.
+      const other = inks[i + 1] ?? inks[i - 1];
+      const seen = fr() < 0.4;
+      const fade = 0.05 + fr() * 0.04;
+      if (seen && other && o.mess > 0) {
+        g.save();
+        g.globalAlpha = fade;
+        if (hasFilter()) g.filter = "blur(1.2px) grayscale(0.6)";
+        g.translate(PAGE_W, 0);
+        g.scale(-1, 1);
+        g.drawImage(other, 0, 0);
+        g.restore();
+      }
+    } else drawPaper(g, fr);
+    if (o.look === "scan") scanTint(g, fr);
+    g.save();
+    g.globalCompositeOperation = "multiply"; // ink soaks into the paper, so the grain shows through it
+    // Messiness 0 is the neat, printed hand (the typed title page): no bending, no ink spread.
+    // The pen's colour and load also differ a little from sitting to sitting.
+    const hue = (fr() - 0.5) * 24 * o.mess;
+    const light = 1 + (fr() - 0.5) * 0.16 * o.mess;
+    if (o.mess > 0 && hasFilter()) g.filter = `blur(0.3px) hue-rotate(${hue}deg) brightness(${light})`;
+    g.drawImage(o.mess > 0 ? warpInk(ink, fr, o.mess) : ink, 0, 0);
+    g.restore();
+    if (o.paper === "box") traceBox(g, fr);
+    if (o.look === "photo") photoFinish(g, fr);
+    if (o.look === "scan") return scanFinish(c, fr);
+    if (o.look === "phone") return phoneFinish(c, fr);
+    return o.look === "photo" ? photoShot(c, fr) : c;
   });
 }
 

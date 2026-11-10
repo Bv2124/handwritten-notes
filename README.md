@@ -26,7 +26,7 @@ npm start
 - Size, line gap and messiness controls
 - Every page looks like its own sitting: size, slant, spacing, ink and margins shift a little, and the
   hand tires over long answers. Optional crossed-out words. Messiness 0% keeps all pages identical.
-- Plain or boxed paper (printed border); Print, Photo or Scan look; optional underlined questions and a double-line breaker between questions
+- Plain or boxed paper (printed border); Print, Photo, Scan or Phone (phone-scanner app) look; optional underlined questions and a double-line breaker between questions
 - Five ink colors
 - Automatic page breaks, page thumbnails
 - Download the current page as PNG, or all pages as a PDF
@@ -51,9 +51,11 @@ lib/
 
 ## How the handwriting effect works
 
-Each letter is drawn separately on a canvas with a small random tilt, up/down bounce
-and size change, and each line drifts slightly off straight. A seeded random generator
-keeps the result stable; "Shuffle strokes" picks a new seed for a fresh variation.
+Each letter is drawn separately on a canvas. Its tilt, height and size drift slowly along the
+line (`wander()`), so neighbouring letters are alike, and each line slopes and bends a little.
+The finished ink of each page is then bent by a few pixels (`warpInk()`, `sway()`), so no two
+copies of a letter have the same shape. Randomness is seeded per line and per page: editing one
+line leaves the others as they were; "Shuffle strokes" picks a new seed for a fresh variation.
 Each page also gets its own "sitting" (`lib/pageHand.ts`): slightly different size, slant, line and word
 spacing, ink strength and margins, drifting bigger, looser and messier on later pages.
 Tune the numbers in `pageHand()`, `drawWord()` and `startLine()`.

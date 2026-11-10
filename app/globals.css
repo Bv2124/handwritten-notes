@@ -146,6 +146,11 @@ body {
   gap: 12px;
   flex-wrap: wrap;
 }
+.toolbar { display: flex; flex-wrap: wrap; gap: 6px; padding: 8px 16px; border-bottom: 1px solid var(--line); }
+.hint-help { border-top: 1px solid var(--line); color: var(--muted); font-size: 13px; }
+.hint-help > summary { padding: 8px 16px; cursor: pointer; user-select: none; }
+.hint-help p { margin: 0; padding: 0 16px 10px; }
+.hint-help code,
 .hint code { background: var(--field); padding: 1px 5px; border-radius: 4px; font-size: 12px; }
 
 .controls {

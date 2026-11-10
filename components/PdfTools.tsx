@@ -31,6 +31,10 @@ const baseName = (f: File) => f.name.replace(/\.[^.]+$/, "");
 
 export default function PdfTools() {
   const [tool, setTool] = useState<Tool>("merge");
+  // Held here so switching tools doesn't lose files: one PDF is shared by Remove pages and Resize,
+  // and the first one added in Merge becomes it, so the same file is never chosen twice.
+  const [pdf, setPdf] = useState<File | null>(null);
+  const [merge, setMerge] = useState<File[]>([]);
   return (
     <main className="tools">
       <nav className="tool-grid" aria-label="PDF tools">
@@ -47,10 +51,19 @@ export default function PdfTools() {
         ))}
       </nav>
       <section className="panel tool-panel">
-        {tool === "merge" && <Merge />}
-        {tool === "pages" && <RemovePages />}
+        {tool === "merge" && (
+          <Merge
+            files={merge}
+            setFiles={setMerge}
+            onAdd={(added) => {
+              setMerge((prev) => [...prev, ...added]);
+              setPdf((cur) => cur ?? added[0]);
+            }}
+          />
+        )}
+        {tool === "pages" && <RemovePages file={pdf} setFile={setPdf} />}
         {tool === "images" && <Images />}
-        {tool === "resize" && <Resize />}
+        {tool === "resize" && <Resize file={pdf} setFile={setPdf} />}
       </section>
       <p className="muted privacy">
         <Icon name="lock" /> Everything happens in your browser. Your files are never uploaded.
@@ -194,8 +207,7 @@ function ToolHead({ title, children }: { title: string; children?: React.ReactNo
   );
 }
 
-function Merge() {
-  const [files, setFiles] = useState<File[]>([]);
+function Merge({ files, setFiles, onAdd }: { files: File[]; setFiles: (f: File[]) => void; onAdd: (f: File[]) => void }) {
   const { busy, status, run } = useRunner();
   return (
     <>
@@ -225,7 +237,7 @@ function Merge() {
           filter={isPdf}
           title="Drop PDFs here or click to choose"
           hint="Add two or more. Use the arrows to set the order."
-          onFiles={(f) => setFiles((prev) => [...prev, ...f])}
+          onFiles={onAdd}
         />
         <Queue files={files} setFiles={setFiles} />
       </div>
@@ -234,19 +246,26 @@ function Merge() {
   );
 }
 
-function RemovePages() {
-  const [file, setFile] = useState<File | null>(null);
+function RemovePages({ file, setFile }: { file: File | null; setFile: (f: File | null) => void }) {
   const [thumbs, setThumbs] = useState<HTMLCanvasElement[]>([]);
   const [removed, setRemoved] = useState<Set<number>>(new Set());
   const { busy, status, setStatus, run } = useRunner();
 
-  const open = (f: File) =>
+  // Reads the pages whenever the shared PDF changes (including when it arrives from another tool).
+  useEffect(() => {
+    setRemoved(new Set());
+    setThumbs([]);
+    if (!file) return;
+    let stale = false;
     run("Reading pages…", async () => {
-      setFile(f);
-      setRemoved(new Set());
-      setThumbs([]);
-      setThumbs(await pdfThumbnails(f));
+      const t = await pdfThumbnails(file);
+      if (!stale) setThumbs(t);
     });
+    return () => {
+      stale = true;
+    };
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- run is recreated every render; only the file should retrigger
+  }, [file]);
 
   const toggle = (i: number) => {
     const next = new Set(removed);
@@ -261,7 +280,7 @@ function RemovePages() {
     <>
       <ToolHead title="Remove pages">
         {file && (
-          <button className="btn" onClick={() => (setFile(null), setThumbs([]), setStatus(""))}>
+          <button className="btn" onClick={() => (setFile(null), setStatus(""))}>
             Choose another PDF
           </button>
         )}
@@ -281,7 +300,7 @@ function RemovePages() {
       </ToolHead>
       <div className="tool-body">
         {!file ? (
-          <DropZone accept="application/pdf,.pdf" filter={isPdf} title="Drop a PDF here or click to choose" hint="Then click the pages you want to remove." onFiles={([f]) => open(f)} />
+          <DropZone accept="application/pdf,.pdf" filter={isPdf} title="Drop a PDF here or click to choose" hint="Then click the pages you want to remove." onFiles={([f]) => setFile(f)} />
         ) : (
           <>
             <p className="muted">
@@ -369,8 +388,7 @@ const QUALITY = {
   high: { label: "Sharp", dpi: 180, q: 0.82, note: "Prints well" },
 } as const;
 
-function Resize() {
-  const [file, setFile] = useState<File | null>(null);
+function Resize({ file, setFile }: { file: File | null; setFile: (f: File | null) => void }) {
   const [mode, setMode] = useState<"shrink" | "paper">("shrink");
   const [quality, setQuality] = useState<keyof typeof QUALITY>("medium");
   const [size, setSize] = useState<PageSizeName>("A4");

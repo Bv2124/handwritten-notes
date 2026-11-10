@@ -7,7 +7,7 @@
     "build": "next build",
     "start": "next start",
     "typecheck": "tsc --noEmit",
-    "test": "node --no-warnings lib/parse.test.mjs && node --no-warnings lib/pageHand.test.mjs"
+    "test": "node --no-warnings lib/parse.test.mjs && node --no-warnings lib/pageHand.test.mjs && node --no-warnings lib/format.test.mjs && node --no-warnings lib/leak.test.mjs && node --no-warnings lib/render.test.mjs"
   },
   "dependencies": {
     "jspdf": "4.2.1",
