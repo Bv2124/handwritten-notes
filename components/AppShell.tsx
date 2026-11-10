@@ -18,6 +18,13 @@ const TABS: { id: Tab; label: string; icon: Parameters<typeof Icon>[0]["name"]; 
 export default function AppShell() {
   const [tab, setTab] = useState<Tab>("write");
   const [prefs, setPrefs] = useState<Prefs>(DEFAULT_PREFS);
+  // Opening splash: part of the server HTML so it shows before the app code arrives, then fades out.
+  const [splash, setSplash] = useState<"show" | "fade" | "gone">("show");
+  useEffect(() => {
+    const fade = setTimeout(() => setSplash("fade"), 2000);
+    const gone = setTimeout(() => setSplash("gone"), 2500);
+    return () => (clearTimeout(fade), clearTimeout(gone));
+  }, []);
 
   // Read saved settings after the first client render (avoids a hydration mismatch).
   useEffect(() => setPrefs(loadPrefs()), []);
@@ -29,13 +36,20 @@ export default function AppShell() {
 
   return (
     <>
+      {splash !== "gone" && (
+        <div className="splash" data-fade={splash === "fade"} role="presentation">
+          <img src="/gif/transparent/write4u-2-write-name-transparent.gif" alt="Write4U" />
+        </div>
+      )}
       <header className="appbar">
         <div className="brand">
           <h1>
-            <picture>
-              <source srcSet="/logo-white.svg" media="(prefers-color-scheme: dark)" />
-              <img src="/logo.svg" alt="Write4U" width={141} height={36} />
-            </picture>
+            <button className="home" aria-label="Write4U home" onClick={() => (setTab("write"), window.scrollTo({ top: 0 }))}>
+              <picture>
+                <source srcSet="/logo-white.svg" media="(prefers-color-scheme: dark)" />
+                <img src="/logo.svg" alt="Write4U" width={141} height={36} />
+              </picture>
+            </button>
           </h1>
           <p>{TABS.find((t) => t.id === tab)!.sub}</p>
         </div>
@@ -58,10 +72,12 @@ export default function AppShell() {
       </div>
       {tab === "settings" && <SettingsPanel prefs={prefs} set={updatePrefs} />}
 
-      <footer className="muted credit">
-        Built by{" "}
-        <a href="https://bv2124.vercel.app/" target="_blank" rel="noopener noreferrer">
-          bv2124.vercel.app
+      <footer className="site-foot">
+        <span>
+          © {new Date().getFullYear()} Write4U · Built by
+        </span>
+        <a className="maker" href="https://bv2124.vercel.app/" target="_blank" rel="noopener noreferrer" aria-label="BV2124, opens in a new tab">
+          Bv2124
         </a>
       </footer>
     </>

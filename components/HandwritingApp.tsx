@@ -28,6 +28,7 @@ import { pdfFirstPage, pdfToText } from "@/lib/pdfImport";
 import { PAPERS, type Prefs } from "@/lib/prefs";
 import { TOOLS, type Edit } from "@/lib/format";
 import StyleControls from "./StyleControls";
+import Loading from "./Loading";
 
 type Settings = {
   text: string;
@@ -91,6 +92,7 @@ export default function HandwritingApp({ prefs }: { prefs: Prefs }) {
   const [current, setCurrent] = useState(0);
   const [status, setStatus] = useState("");
   const [busy, setBusy] = useState(false);
+  const [rendering, setRendering] = useState(false); // pages are being redrawn after a change
   // shortcut: uploaded cover lives in memory only, re-upload after a reload; persist to IndexedDB if that annoys.
   const [cover, setCover] = useState<HTMLCanvasElement | null>(null);
 
@@ -139,6 +141,7 @@ export default function HandwritingApp({ prefs }: { prefs: Prefs }) {
   useEffect(() => {
     if (!loaded) return;
     const id = ++renderId.current;
+    setRendering(true);
     const t = setTimeout(async () => {
       const opts = {
         text: s.text,
@@ -176,6 +179,7 @@ export default function HandwritingApp({ prefs }: { prefs: Prefs }) {
         out.unshift(title[0]);
       }
       if (id !== renderId.current) return;
+      setRendering(false);
       setPages(out);
       setCurrent((c) => Math.min(c, out.length - 1));
     }, 250);
@@ -502,6 +506,9 @@ export default function HandwritingApp({ prefs }: { prefs: Prefs }) {
           <div className="stage">
             <canvas ref={viewRef} width={PAGE_W} height={PAGE_H} aria-label="Handwritten page preview" />
           </div>
+          {/* Redraws while typing are quick, so the veil only appears when one drags on. */}
+          <Loading show={busy} />
+          <Loading show={rendering && !busy} delay={700} />
 
           <div className="foot">
             <div className="row">

@@ -14,6 +14,7 @@ import {
   type PageSizeName,
 } from "@/lib/pdfTools";
 import Icon from "./Icon";
+import Loading from "./Loading";
 
 type Tool = "merge" | "pages" | "images" | "resize";
 
@@ -90,11 +91,14 @@ function useRunner() {
   return { busy, status, setStatus, run };
 }
 
-function Status({ text }: { text: string }) {
+function Status({ text, busy }: { text: string; busy?: boolean }) {
   return (
-    <p className="status" role="status" aria-live="polite">
-      {text}
-    </p>
+    <>
+      <p className="status" role="status" aria-live="polite">
+        {text}
+      </p>
+      <Loading show={!!busy} />
+    </>
   );
 }
 
@@ -241,7 +245,7 @@ function Merge({ files, setFiles, onAdd }: { files: File[]; setFiles: (f: File[]
         />
         <Queue files={files} setFiles={setFiles} />
       </div>
-      <Status text={status} />
+      <Status text={status} busy={busy} />
     </>
   );
 }
@@ -304,7 +308,8 @@ function RemovePages({ file, setFile }: { file: File | null; setFile: (f: File |
         ) : (
           <>
             <p className="muted">
-              {file.name} · {thumbs.length} pages. Click a page to mark it for removal.
+              {file.name}
+              {thumbs.length > 0 && ` · ${thumbs.length} pages. Click a page to mark it for removal.`}
             </p>
             <div className="page-grid">
               {thumbs.map((c, i) => (
@@ -314,7 +319,7 @@ function RemovePages({ file, setFile }: { file: File | null; setFile: (f: File |
           </>
         )}
       </div>
-      <Status text={status} />
+      <Status text={status} busy={busy} />
     </>
   );
 }
@@ -377,7 +382,7 @@ function Images() {
         />
         <Queue files={files} setFiles={setFiles} preview />
       </div>
-      <Status text={status} />
+      <Status text={status} busy={busy} />
     </>
   );
 }
@@ -471,7 +476,7 @@ function Resize({ file, setFile }: { file: File | null; setFile: (f: File | null
           </>
         )}
       </div>
-      <Status text={status} />
+      <Status text={status} busy={busy} />
     </>
   );
 }
