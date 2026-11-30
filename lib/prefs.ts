@@ -40,14 +40,14 @@ export const INKS = [
 
 export const PAPERS: Paper[] = ["plain", "box"];
 
-// Blue ballpoint on a ruled answer sheet, phone-scanned.
+// Black ballpoint on a ruled answer sheet, phone-scanned.
 export const DEFAULT_PRESET: Style = {
   size: 30,
   gap: 1.75,
-  mess: 0.6,
+  mess: 0.95,
   paper: "box",
   look: "phone",
-  ink: "#1c3593",
+  ink: "#1e1f24",
   pageNumbers: true,
   questionPerPage: false,
   underline: false,

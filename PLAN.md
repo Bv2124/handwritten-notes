@@ -154,7 +154,7 @@ Draw `fr()` values into constants before the `if`, so the stream is the same wit
 
 - `lib/handwriting.ts`: `export type Look = "print" | "photo" | "scan" | "phone";`
 - `components/StyleControls.tsx`: add `"phone"` to the look list.
-- `lib/prefs.ts`, `DEFAULT_PRESET`: `size: 30, gap: 1.75, mess: 0.6, paper: "box", look: "phone", ink: "#1c3593"`.
+- `lib/prefs.ts`, `DEFAULT_PRESET`: `size: 30, gap: 1.75, mess: 0.95, paper: "box", look: "phone", ink: "#1e1f24"`.
   Leave the other fields.
 - `README.md`: mention the Phone look where Print / Photo / Scan are listed.
 

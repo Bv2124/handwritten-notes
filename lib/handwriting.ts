@@ -74,16 +74,20 @@ export type TitleInfo = {
 
 // Cover sheet as markup, so renderPages writes it in the same hand; totalPages counts the answer pages only.
 export function titlePageText(t: TitleInfo, who: Identity, totalPages: number): string {
-  const [y, m, d] = t.date.split("-");
-  const day = t.date ? new Date(+y, +m - 1, +d).toLocaleDateString("en-US", { weekday: "long" }) : "";
+  // Date is optional; a session only makes sense alongside a date, so it is dropped without one.
+  const dateRows: [string, string][] = [];
+  if (t.date) {
+    const [y, m, d] = t.date.split("-");
+    const day = new Date(+y, +m - 1, +d).toLocaleDateString("en-US", { weekday: "long" });
+    dateRows.push(["Date", `${d}.${m}.${y}${t.session ? ` (${t.session})` : ""}`], ["Day", day]);
+  }
   const rows: [string, string][] = [
     ["Register No", who.regNo],
     ["Name", who.name],
     ["Class", t.className],
     ["Subject", t.subject],
     ...(t.subjectCode ? [["Subject Code", t.subjectCode] as [string, string]] : []),
-    ["Date", t.date ? `${d}.${m}.${y} (${t.session})` : ""],
-    ["Day", day],
+    ...dateRows,
     ["Total No. of Pages", String(totalPages)],
   ];
   const up = (s: string) => s.toUpperCase();

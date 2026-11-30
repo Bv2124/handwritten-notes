@@ -77,7 +77,7 @@ const DEFAULTS: Settings = {
     subject: "",
     subjectCode: "",
     date: "",
-    session: "Forenoon",
+    session: "",
   },
 };
 
@@ -490,10 +490,16 @@ export default function HandwritingApp({ prefs }: { prefs: Prefs }) {
                   {titleField("Class", "className")}
                   {titleField("Subject", "subject")}
                   {titleField("Subject code (optional)", "subjectCode")}
-                  {titleField("Date", "date", "date")}
+                  {titleField("Date (optional)", "date", "date")}
                   <label className="ctl">
-                    Session
-                    <select value={s.title.session} onChange={(e) => setTitle({ session: e.target.value })}>
+                    Session (optional)
+                    <select
+                      value={s.title.date ? s.title.session : ""}
+                      disabled={!s.title.date}
+                      title={s.title.date ? undefined : "Pick a date first"}
+                      onChange={(e) => setTitle({ session: e.target.value })}
+                    >
+                      <option value="">None</option>
                       <option>Forenoon</option>
                       <option>Afternoon</option>
                     </select>
