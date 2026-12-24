@@ -22,7 +22,7 @@ npm start
 
 ## Features
 
-- 12 handwriting fonts, plus your own font file (.ttf, .otf, .woff, .woff2)
+- 12 handwriting fonts, plus your own: make one from your handwriting, or import a font file (.ttf, .otf, .woff, .woff2)
 - Size, line gap and messiness controls
 - Every page looks like its own sitting: size, slant, spacing, ink and margins shift a little, and the
   hand tires over long answers. Optional crossed-out words. Messiness 0% keeps all pages identical.
@@ -31,7 +31,29 @@ npm start
 - Automatic page breaks, page thumbnails
 - Download the current page as PNG, or all pages as a PDF
 - `#` at the start of a line makes a heading; `**text**` makes text bold
-- Text, settings and your uploaded font are saved in the browser (localStorage)
+- Text and settings are saved in the browser (localStorage); your fonts in IndexedDB
+
+## Your own handwriting
+
+In Options, choose **Create my handwriting**:
+
+1. Download the sheet (1–3 copies) and print it at 100% on A4. More copies look more natural.
+2. Write each character in its box with a dark pen, sitting on the solid line.
+3. Photograph or scan each page with all four black squares showing, and add the photos.
+4. Check the letters. Redraw, move or resize any that look wrong, then save.
+
+No printer? Choose **Draw on screen**. Saved fonts appear in the Font list. **Download font** gives an
+.otf you can install and use elsewhere; **Backup** gives a .write4u.json you can import on another
+device and keep editing. Everything happens in the browser. Clearing site data removes the fonts, so
+keep a backup.
+
+## Match my writing
+
+In Options, **Match my writing** reads PDFs or photos of pages you wrote (up to 12 pages). It measures
+ink colour, letter size, line spacing, word gaps, slant, unevenness and box borders, and applies them.
+To reuse your letter shapes, type what the found words say; the letters are cut out and open in the
+font editor. It is a close likeness, not a copy: joined-up letters can't be separated, and flat scans
+give much better results than angled photos.
 
 ## Project layout
 
@@ -45,7 +67,14 @@ components/
 lib/
   handwriting.ts      Canvas rendering engine (the handwriting effect)
   fonts.ts            Handwriting fonts via next/font/google
-  customFont.ts       Loading and saving your own font
+  glyphs.ts           The captured letters
+  template.ts         The printable handwriting sheet
+  scanSheet.ts        Cuts letters out of a photo of the sheet
+  trace.ts            Letter pictures to smooth outlines
+  buildFont.ts        Outlines to an .otf font
+  fontFile.ts         Saved font and backup file format
+  fontLibrary.ts      Your fonts in IndexedDB
+  styleAnalyze.ts     Measures your style and cuts letters from your pages
   sample.ts           Starter text
 ```
 

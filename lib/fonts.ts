@@ -35,10 +35,9 @@ export type HandFont = {
   family: string;
   /** Evens out how big each font looks at the same size setting. */
   scale: number;
+  /** More families of the same handwriting, picked per letter (personal fonts only). */
+  variants?: string[];
 };
-
-export const CUSTOM_FONT_ID = "custom";
-export const CUSTOM_FONT_FAMILY = "My handwriting";
 
 export const HAND_FONTS: HandFont[] = [
   { id: "cedarville", label: "Cedarville Cursive", family: cedarville.style.fontFamily, scale: 1.0 },
@@ -54,10 +53,3 @@ export const HAND_FONTS: HandFont[] = [
   { id: "gochi", label: "Gochi Hand", family: gochi.style.fontFamily, scale: 0.95 },
   { id: "covered", label: "Covered By Your Grace", family: covered.style.fontFamily, scale: 1.15 },
 ];
-
-export const CUSTOM_FONT: HandFont = {
-  id: CUSTOM_FONT_ID,
-  label: "My handwriting",
-  family: `"${CUSTOM_FONT_FAMILY}"`,
-  scale: 1.0,
-};

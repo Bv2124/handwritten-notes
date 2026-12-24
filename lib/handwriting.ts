@@ -34,6 +34,8 @@ export interface RenderOptions {
   size: number; // 16-40
   gap: number; // line-height multiplier
   mess: number; // 0-1
+  slant?: number; // extra forward lean, measured from the user's own pages
+  wordGap?: number; // word spacing in spaces of this font, same source; unset = the app's usual hand
   paper: Paper;
   look: Look;
   ink: string;
@@ -56,10 +58,107 @@ export function seededRandom(seed: number) {
   };
 }
 
-function blankPage() {
+/** Frees a scratch canvas's pixels now instead of waiting for garbage collection; phones run out of canvas memory. */
+function release(c: HTMLCanvasElement) {
+  c.width = c.height = 0;
+}
+
+/** Lets typing, clicks and animation run before the next heavy step. Unlike a timer it isn't slowed in a background tab. */
+function breathe() {
+  return new Promise<void>((done) => {
+    const ch = new MessageChannel();
+    ch.port1.onmessage = () => {
+      ch.port1.close();
+      done();
+    };
+    ch.port2.postMessage(null);
+  });
+}
+
+/** Pages already composed, keyed by their options, place and ink pixels. One per document being rendered. */
+export type PageCache = Map<string, HTMLCanvasElement>;
+
+export type RenderControl = {
+  cache?: PageCache; // unchanged pages are handed back instead of being composed again
+  cancelled?: () => boolean; // a newer render has replaced this one; give up and return no pages
+  first?: number; // compose this page before the others
+  onFirst?: (page: HTMLCanvasElement) => void;
+  limit?: number; // if the text needs more pages than this, return no pages without composing any
+};
+
+/** Two 32-bit hashes of a string, enough to tell pictures apart. */
+function hashString(s: string) {
+  let a = 0x811c9dc5;
+  let b = 0x9747b28c;
+  for (let i = 0; i < s.length; i++) {
+    const c = s.charCodeAt(i);
+    a = Math.imul(a ^ c, 0x01000193);
+    b = Math.imul(b ^ c, 0x5bd1e995);
+  }
+  return `${a >>> 0}.${b >>> 0}.${s.length}`;
+}
+
+/** Two 32-bit hashes of a canvas's pixels and where they are, read in bands so a page is never copied whole. */
+function pixelHash(c: HTMLCanvasElement) {
+  const g = c.getContext("2d")!;
+  let a = 0x811c9dc5;
+  let b = 0x9747b28c;
+  for (let top = 0; top < c.height; top += 128) {
+    const rows = Math.min(128, c.height - top);
+    const px = new Uint32Array(g.getImageData(0, top, c.width, rows).data.buffer);
+    const at = top * c.width;
+    for (let i = 0; i < px.length; i++) {
+      const v = px[i];
+      if (!v) continue; // an ink layer is mostly empty
+      a = Math.imul(Math.imul(a ^ (at + i), 0x01000193) ^ v, 0x01000193);
+      b = Math.imul(Math.imul(b ^ v, 0x5bd1e995) ^ (at + i), 0x5bd1e995);
+    }
+  }
+  return `${a >>> 0}.${b >>> 0}`;
+}
+
+let readback: boolean | undefined;
+/**
+ * Some privacy modes blank or scramble what a canvas reads back. Pages can't be told apart by their pixels
+ * then, so nothing is cached.
+ */
+function readbackWorks() {
+  if (readback === undefined) {
+    const c = document.createElement("canvas");
+    c.width = c.height = 2;
+    const g = c.getContext("2d", { willReadFrequently: true })!;
+    const want = [255, 0, 0, 0, 255, 0, 0, 0, 255, 10, 20, 30];
+    for (let i = 0; i < 4; i++) {
+      g.fillStyle = `rgb(${want[i * 3]},${want[i * 3 + 1]},${want[i * 3 + 2]})`;
+      g.fillRect(i % 2, i >> 1, 1, 1);
+    }
+    const got = g.getImageData(0, 0, 2, 2).data;
+    readback = want.every((v, i) => got[Math.floor(i / 3) * 4 + (i % 3)] === v) && [3, 7, 11, 15].every((i) => got[i] === 255);
+  }
+  return readback;
+}
+
+/** Pictures come from pasted data or this site only: a link elsewhere would send a request out and can't be traced. */
+export function allowedImage(src: string): boolean {
+  if (/^data:image\//i.test(src)) return true;
+  if (typeof location === "undefined") return false;
+  try {
+    const url = new URL(src, location.href);
+    return /^https?:$/.test(url.protocol) && url.origin === location.origin;
+  } catch {
+    return false;
+  }
+}
+
+/**
+ * `forText`: a layer the letters are written on. Browsers draw thousands of turned, slanted letters faster in
+ * ordinary memory than on the graphics card, while bending and finishing a page is far faster on the card.
+ */
+function blankPage(forText = false) {
   const c = document.createElement("canvas");
   c.width = PAGE_W;
   c.height = PAGE_H;
+  if (forText) c.getContext("2d", { willReadFrequently: true });
   return c;
 }
 
@@ -224,6 +323,7 @@ function warpInk(src: HTMLCanvasElement, r: () => number, m: number) {
     b.fillStyle = fade;
     b.fillRect(0, 0, PAGE_W, PAGE_H);
   }
+  release(mid);
   return out;
 }
 
@@ -253,6 +353,7 @@ function photoShot(src: HTMLCanvasElement, r: () => number) {
     s.fillStyle = fade;
     s.fillRect(0, 0, PAGE_W, PAGE_H);
     g.drawImage(soft, 0, 0);
+    release(soft);
   }
   return c;
 }
@@ -394,7 +495,8 @@ function tokens(runs: Run[], bold = false): Tok[] {
   return out;
 }
 
-export async function renderPages(o: RenderOptions): Promise<HTMLCanvasElement[]> {
+export async function renderPages(o: RenderOptions, control: RenderControl = {}): Promise<HTMLCanvasElement[]> {
+  const { cache, cancelled = () => false } = control;
   const base = o.size * 1.7;
   const px = Math.round(base * o.scale);
   const lh = Math.round(base * o.gap);
@@ -420,6 +522,7 @@ export async function renderPages(o: RenderOptions): Promise<HTMLCanvasElement[]
   await Promise.all(
     blocks.map(async (b) => {
       if (b.type !== "image" || imgs.has(b.src)) return;
+      if (!allowedImage(b.src)) return void imgs.set(b.src, null);
       const im = new Image();
       im.src = b.src;
       imgs.set(b.src, im);
@@ -451,7 +554,7 @@ export async function renderPages(o: RenderOptions): Promise<HTMLCanvasElement[]
   const firstY = MARGIN_T + lh - lh * 0.14;
 
   const newPage = () => {
-    const c = blankPage();
+    const c = blankPage(true);
     ctx = c.getContext("2d")!;
     inks.push(c);
     r = rng(0x85ebca6b, inks.length);
@@ -536,7 +639,7 @@ export async function renderPages(o: RenderOptions): Promise<HTMLCanvasElement[]
       const cy = baseY(x + off) + dy + hop + (bob() * 0.08 + (r() - 0.5) * 0.02) * p * m;
       ctx.save();
       ctx.translate(cx, cy);
-      ctx.transform(1, 0, -hand.skew, 1, 0, 0); // lean the top of the letter forward
+      ctx.transform(1, 0, -(hand.skew + (o.slant ?? 0)), 1, 0, 0); // lean the top of the letter forward
       ctx.rotate((tilt() * 0.05 + (r() - 0.5) * 0.03) * m);
       const s = (1 + (grow() * 0.06 + (r() - 0.5) * 0.02) * m) * big;
       ctx.scale(s, s);
@@ -669,7 +772,9 @@ export async function renderPages(o: RenderOptions): Promise<HTMLCanvasElement[]
       }
       const w = tokW(tk, p);
       // Gaps are wide, and now and then much wider; a neat hand (mess 0) keeps the font's own space.
-      const sw = spaceW(p) * pending * hand.space * (m ? 1.5 + r() * r() * 2.2 * m : 1);
+      const spread = m ? r() * r() : 0;
+      const loose = o.wordGap ? o.wordGap * (1 + (spread - 0.25) * m) : m ? 1.5 + spread * 2.2 * m : 1;
+      const sw = spaceW(p) * pending * hand.space * loose;
       // Only break at spaces, so "k_1," or "**bold**," never splits from its neighbour.
       if (x > x0 && pending && x + sw + w > lineEnd) {
         // The word doesn't fit. Often the hand writes it anyway, smaller, up to the edge.
@@ -844,7 +949,7 @@ export async function renderPages(o: RenderOptions): Promise<HTMLCanvasElement[]
     }
     return n;
   };
-  blocks.forEach((b, bi) => {
+  const drawBlock = (b: Block, bi: number) => {
     const end = () => {
       if (bi < blocks.length - 1) nextLine();
     };
@@ -927,10 +1032,28 @@ export async function renderPages(o: RenderOptions): Promise<HTMLCanvasElement[]
         flow(tokens(b.runs), px, 0);
         return end();
     }
-  });
+  };
+  // Laying out a long document takes a while, so the page gets a chance to respond every few blocks.
+  let slice = performance.now();
+  for (const [bi, b] of blocks.entries()) {
+    drawBlock(b, bi);
+    if (performance.now() - slice > 40) {
+      await breathe();
+      if (cancelled()) {
+        inks.forEach(release);
+        return [];
+      }
+      slice = performance.now();
+    }
+  }
   if (o.breaker && asked) {
     nextLine();
     if (y <= bottom) breaker();
+  }
+
+  if (control.limit && inks.length > control.limit) {
+    inks.forEach(release);
+    return [];
   }
 
   if (o.pageNumbers) {
@@ -950,7 +1073,7 @@ export async function renderPages(o: RenderOptions): Promise<HTMLCanvasElement[]
     });
   }
 
-  return inks.map((ink, i) => {
+  const compose = (ink: HTMLCanvasElement, i: number): HTMLCanvasElement => {
     const fr = rng(0xc2b2ae35, i);
     const c = blankPage();
     const g = c.getContext("2d")!;
@@ -979,21 +1102,72 @@ export async function renderPages(o: RenderOptions): Promise<HTMLCanvasElement[]
     const hue = (fr() - 0.5) * 24 * o.mess;
     const light = 1 + (fr() - 0.5) * 0.16 * o.mess;
     if (o.mess > 0 && hasFilter()) g.filter = `blur(0.3px) hue-rotate(${hue}deg) brightness(${light})`;
-    g.drawImage(o.mess > 0 ? warpInk(ink, fr, o.mess) : ink, 0, 0);
+    const bent = o.mess > 0 ? warpInk(ink, fr, o.mess) : ink;
+    g.drawImage(bent, 0, 0);
     g.restore();
+    if (bent !== ink) release(bent);
     if (o.paper === "box") traceBox(g, fr);
     if (o.look === "photo") photoFinish(g, fr);
-    if (o.look === "scan") return scanFinish(c, fr);
-    if (o.look === "phone") return phoneFinish(c, fr);
-    return o.look === "photo" ? photoShot(c, fr) : c;
-  });
+    const finish = o.look === "scan" ? scanFinish : o.look === "phone" ? phoneFinish : o.look === "photo" ? photoShot : null;
+    if (!finish) return c;
+    const done = finish(c, fr);
+    release(c);
+    return done;
+  };
+  // Everything that decides how page i looks: the options, the page's place, its ink and, for the phone look,
+  // the ink showing through from the back of the sheet. Pixels, not text, so a late font or picture is noticed.
+  const useCache = !!cache && readbackWorks();
+  const hashes: string[] = [];
+  const inkHash = (i: number) => (hashes[i] ??= pixelHash(inks[i]));
+  const keyOf = (i: number) => {
+    const back = o.look === "phone" ? (i + 1 < inks.length ? i + 1 : i - 1) : -1;
+    return [o.look, o.paper, o.mess, o.seed, i, inkHash(i), back >= 0 ? inkHash(back) : ""].join("|");
+  };
+  const keys: string[] = [];
+  const pages = new Array<HTMLCanvasElement>(inks.length);
+  const order = inks.map((_, i) => i);
+  const first = Math.min(Math.max(control.first ?? 0, 0), inks.length - 1);
+  order.unshift(...order.splice(first, 1));
+  for (const i of order) {
+    await breathe();
+    if (cancelled()) break;
+    const key = useCache ? (keys[i] = keyOf(i)) : "";
+    let page = useCache ? cache!.get(key) : undefined;
+    if (page) {
+      cache!.delete(key); // move it to the newest end, so it is the last to be dropped
+      cache!.set(key, page);
+    } else {
+      page = compose(inks[i], i);
+      if (useCache) cache!.set(key, page);
+    }
+    pages[i] = page;
+    if (i === first) control.onFirst?.(page);
+  }
+  inks.forEach(release);
+  if (useCache) {
+    // Finished: keep this document's pages only. Cancelled: keep the newest few for the next render.
+    const current = new Set(keys);
+    for (const k of cache!.keys()) {
+      if (cancelled() ? cache!.size > inks.length + 4 : !current.has(k)) cache!.delete(k);
+    }
+  }
+  return cancelled() ? [] : pages;
 }
+
+const traced = new Map<string, HTMLCanvasElement>(); // the few pictures traced most recently
 
 /**
  * Redraws a picture as if traced in the pen's ink: dark pixels become ink, pale fills drop out,
  * thin lines get a pen's width, straight lines wobble and ink pressure varies across the picture.
  */
 function inkImage(im: HTMLImageElement, w: number, h: number, ink: string, r: () => number, m: number) {
+  // Two waves per axis with random phases. Drawn first, so the random stream advances the same way on a cache hit.
+  const ph = Array.from({ length: 8 }, () => r() * Math.PI * 2);
+  const L1 = 90 + r() * 60;
+  const L2 = 28 + r() * 14;
+  const key = [hashString(im.src), w, h, ink, m, ...ph, L1, L2].join();
+  const hit = traced.get(key);
+  if (hit) return hit;
   const c = document.createElement("canvas");
   c.width = w;
   c.height = h;
@@ -1005,11 +1179,8 @@ function inkImage(im: HTMLImageElement, w: number, h: number, ink: string, r: ()
     const dark = 255 - (src[i * 4] * 0.3 + src[i * 4 + 1] * 0.59 + src[i * 4 + 2] * 0.11);
     ink0[i] = Math.max(0, Math.min(1, ((dark - 60) / 120) * (src[i * 4 + 3] / 255)));
   }
-  // Two waves per axis with random phases: slow bends plus a faster tremor.
+  // Slow bends plus a faster tremor.
   const amp = 1.2 + 2.2 * m;
-  const ph = Array.from({ length: 8 }, () => r() * Math.PI * 2);
-  const L1 = 90 + r() * 60;
-  const L2 = 28 + r() * 14;
   const dx = (x: number, y: number) => amp * (Math.sin(y / L1 + ph[0]) + 0.35 * Math.sin(y / L2 + x / 170 + ph[1]));
   const dy = (x: number, y: number) => amp * (Math.sin(x / L1 + ph[2]) + 0.35 * Math.sin(x / L2 + y / 170 + ph[3]));
   const pressure = (x: number, y: number) => 0.82 + 0.18 * Math.sin(x / 140 + ph[4]) * Math.sin(y / 110 + ph[5]);
@@ -1035,6 +1206,8 @@ function inkImage(im: HTMLImageElement, w: number, h: number, ink: string, r: ()
     }
   }
   g.putImageData(out, 0, 0);
+  traced.set(key, c);
+  if (traced.size > 8) traced.delete(traced.keys().next().value!);
   return c;
 }
 
@@ -1059,9 +1232,10 @@ export function downloadBlob(blob: Blob, filename: string): boolean {
 export async function pagesToPdf(pages: HTMLCanvasElement[]): Promise<Blob> {
   const { jsPDF } = await import("jspdf");
   const doc = new jsPDF({ unit: "mm", format: "a4", compress: true });
-  pages.forEach((c, i) => {
+  for (const [i, c] of pages.entries()) {
+    await breathe();
     if (i) doc.addPage();
     doc.addImage(c.toDataURL("image/jpeg", 0.9), "JPEG", 0, 0, 210, 297);
-  });
+  }
   return doc.output("blob");
 }

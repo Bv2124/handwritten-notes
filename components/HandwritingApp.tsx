@@ -1,14 +1,9 @@
 "use client";
 
 import { useCallback, useEffect, useRef, useState } from "react";
-import { CUSTOM_FONT, CUSTOM_FONT_ID, HAND_FONTS, type HandFont } from "@/lib/fonts";
-import {
-  MAX_VARIANTS,
-  customVariantFamilies,
-  forgetCustomFont,
-  loadFontFiles,
-  restoreCustomFont,
-} from "@/lib/customFont";
+import { HAND_FONTS, type HandFont } from "@/lib/fonts";
+import type { SavedFont } from "@/lib/fontFile";
+import { loadLibrary, toHandFont } from "@/lib/fontLibrary";
 import {
   PAGE_H,
   PAGE_W,
@@ -20,6 +15,7 @@ import {
   type Look,
   type TitleInfo,
   type Paper,
+  type PageCache,
 } from "@/lib/handwriting";
 import { SAMPLE_TEXT } from "@/lib/sample";
 import { EXAM_TEXT } from "@/lib/samples/exam";
@@ -27,6 +23,8 @@ import { DIP_TEXT } from "@/lib/samples/dip";
 import { pdfFirstPage, pdfToText } from "@/lib/pdfImport";
 import { PAPERS, type Prefs } from "@/lib/prefs";
 import { TOOLS, type Edit } from "@/lib/format";
+import MatchStyle from "./MatchStyle";
+import MyFonts from "./MyFonts";
 import StyleControls from "./StyleControls";
 import Loading from "./Loading";
 
@@ -40,6 +38,8 @@ type Settings = {
   look: Look;
   ink: string;
   seed: number;
+  slant?: number; // these two come from "Match my writing"
+  wordGap?: number;
   pageNumbers: boolean;
   questionPerPage: boolean;
   underline: boolean;
@@ -86,8 +86,7 @@ const SETTINGS_KEY = "hw-notes";
 export default function HandwritingApp({ prefs }: { prefs: Prefs }) {
   const [s, setS] = useState<Settings>(DEFAULTS);
   const [loaded, setLoaded] = useState(false);
-  const [customCount, setCustomCount] = useState(0); // uploaded variants of "My handwriting"
-  const hasCustom = customCount > 0;
+  const [library, setLibrary] = useState<SavedFont[]>([]); // personal fonts
   const [pages, setPages] = useState<HTMLCanvasElement[]>([]);
   const [current, setCurrent] = useState(0);
   const [status, setStatus] = useState("");
@@ -95,13 +94,26 @@ export default function HandwritingApp({ prefs }: { prefs: Prefs }) {
   const [rendering, setRendering] = useState(false); // pages are being redrawn after a change
   // shortcut: uploaded cover lives in memory only, re-upload after a reload; persist to IndexedDB if that annoys.
   const [cover, setCover] = useState<HTMLCanvasElement | null>(null);
+  const [matching, setMatching] = useState(false);
 
   const viewRef = useRef<HTMLCanvasElement>(null);
-  const fileRef = useRef<HTMLInputElement>(null);
   const pdfRef = useRef<HTMLInputElement>(null);
   const coverRef = useRef<HTMLInputElement>(null);
   const editorRef = useRef<HTMLTextAreaElement>(null);
   const renderId = useRef(0);
+  const pageCache = useRef<PageCache>(new Map());
+  const titleCache = useRef<PageCache>(new Map());
+  // What downloads use. While a redraw is running they wait for it, so they never save out-of-date pages.
+  const drawn = useRef<HTMLCanvasElement[]>([]);
+  const redrawing = useRef(false);
+  const waiting = useRef<((pages: HTMLCanvasElement[]) => void)[]>([]);
+  const currentRef = useRef(current);
+  currentRef.current = current;
+  const prefsRef = useRef(prefs);
+  prefsRef.current = prefs;
+  const settingsRef = useRef(s);
+  settingsRef.current = s;
+  const unsaved = useRef(false);
 
   const update = useCallback((patch: Partial<Settings>) => setS((prev) => ({ ...prev, ...patch })), []);
 
@@ -114,39 +126,66 @@ export default function HandwritingApp({ prefs }: { prefs: Prefs }) {
       } catch {
         // ignore
       }
-      const custom = await restoreCustomFont();
-      setCustomCount(custom);
+      const mine = await loadLibrary();
+      setLibrary(mine);
       const next = { ...DEFAULTS, ...saved };
-      if (next.fontId === CUSTOM_FONT_ID && !custom) next.fontId = DEFAULTS.fontId;
+      if (![...mine, ...HAND_FONTS].some((f) => f.id === next.fontId)) next.fontId = DEFAULTS.fontId;
       if (!PAPERS.includes(next.paper)) next.paper = DEFAULTS.paper; // old saves had lined/grid
       setS(next);
       setLoaded(true);
     })();
   }, []);
 
-  // Save settings.
+  // Save settings shortly after typing stops, and at once if the page is being hidden or closed.
+  const save = useCallback(() => {
+    if (!unsaved.current) return;
+    unsaved.current = false;
+    try {
+      localStorage.setItem(SETTINGS_KEY, JSON.stringify(settingsRef.current));
+    } catch {
+      setStatus("This browser couldn’t save your latest changes. Keep a copy of your text before closing.");
+    }
+  }, []);
+
   useEffect(() => {
     if (!loaded) return;
-    try {
-      localStorage.setItem(SETTINGS_KEY, JSON.stringify(s));
-    } catch {
-      // storage full or blocked; nothing to do
-    }
-  }, [s, loaded]);
+    unsaved.current = true;
+    const t = setTimeout(save, 400);
+    return () => clearTimeout(t);
+  }, [s, loaded, save]);
 
-  const fonts: HandFont[] = hasCustom ? [CUSTOM_FONT, ...HAND_FONTS] : HAND_FONTS;
+  useEffect(() => {
+    window.addEventListener("pagehide", save);
+    document.addEventListener("visibilitychange", save);
+    return () => {
+      window.removeEventListener("pagehide", save);
+      document.removeEventListener("visibilitychange", save);
+    };
+  }, [save]);
+
+  const fonts: HandFont[] = [...library.map(toHandFont), ...HAND_FONTS];
   const font = fonts.find((f) => f.id === s.fontId) ?? HAND_FONTS[0];
+
+  // Your details only appear on a generated title page, so editing them redraws nothing otherwise.
+  const who = s.titlePage && !s.ownTitle ? JSON.stringify([prefs.name, prefs.regNo, prefs.university, prefs.department]) : "";
 
   // Re-render pages (debounced) whenever settings change.
   useEffect(() => {
     if (!loaded) return;
     const id = ++renderId.current;
+    const cancelled = () => id !== renderId.current;
+    redrawing.current = true;
     setRendering(true);
-    const t = setTimeout(async () => {
+    const finish = (pages: HTMLCanvasElement[]) => {
+      redrawing.current = false;
+      setRendering(false);
+      waiting.current.splice(0).forEach((done) => done(pages));
+    };
+    const draw = async () => {
       const opts = {
         text: s.text,
         family: font.family,
-        variants: font.id === CUSTOM_FONT_ID ? customVariantFamilies(customCount) : [],
+        variants: font.variants,
         scale: font.scale,
         size: s.size,
         gap: s.gap,
@@ -155,36 +194,64 @@ export default function HandwritingApp({ prefs }: { prefs: Prefs }) {
         look: s.look,
         ink: s.ink,
         seed: s.seed,
+        slant: s.slant,
+        wordGap: s.wordGap,
         pageNumbers: s.pageNumbers,
         questionPerPage: s.questionPerPage,
         underline: s.underline,
         breaker: s.breaker,
         slips: s.slips,
       };
-      const out = await renderPages(opts);
+      // The page on screen is composed and shown first. The title page, if any, sits before the answer pages.
+      const hasTitle = s.titlePage && (!s.ownTitle || !!cover);
+      const at = currentRef.current;
+      const shown = at - (hasTitle ? 1 : 0);
+      const out = await renderPages(opts, {
+        cache: pageCache.current,
+        cancelled,
+        first: shown,
+        // Skipped if you've turned to another page meanwhile; the finished render shows that one.
+        onFirst: shown < 0 ? undefined : (page) => currentRef.current === at && viewRef.current?.getContext("2d")!.drawImage(page, 0, 0),
+      });
+      if (cancelled()) return;
       if (s.titlePage && s.ownTitle) {
         if (cover) out.unshift(cover);
       } else if (s.titlePage) {
         // Always one page: shrink the writing until the cover fits.
-        const text = titlePageText(s.title, prefs, out.length);
+        const text = titlePageText(s.title, prefsRef.current, out.length);
         // mess 0 gives a neutral, steady hand, so a serif face reads as printed type; straight frame, no photo/scan finish.
         const typed = s.typedTitle
-          ? { family: "'Times New Roman', Times, serif", variants: [], scale: 1, mess: 0, ink: "#111", paper: "plain" as const, look: "print" as const, frame: true }
+          ? { family: "'Times New Roman', Times, serif", variants: [], scale: 1, mess: 0, slant: 0, wordGap: undefined, ink: "#111", paper: "plain" as const, look: "print" as const, frame: true }
           : {};
         let title: HTMLCanvasElement[] = [];
         for (let size = s.size; size >= 12; size -= 2) {
-          title = await renderPages({ ...opts, ...typed, text, size, pageNumbers: false, questionPerPage: false, breaker: false, slips: false });
+          // A size that needs a second page is skipped without drawing; the smallest is kept whatever it needs.
+          title = await renderPages(
+            { ...opts, ...typed, text, size, pageNumbers: false, questionPerPage: false, breaker: false, slips: false },
+            { cache: titleCache.current, cancelled, limit: size - 2 >= 12 ? 1 : undefined }
+          );
+          if (cancelled()) return;
           if (title.length === 1) break;
         }
         out.unshift(title[0]);
       }
-      if (id !== renderId.current) return;
-      setRendering(false);
+      drawn.current = out;
       setPages(out);
       setCurrent((c) => Math.min(c, out.length - 1));
-    }, 250);
+      finish(out);
+    };
+    const t = setTimeout(
+      () =>
+        draw().catch(() => {
+          if (cancelled()) return;
+          setStatus("The pages couldn’t be drawn. Undo your last change and try again.");
+          finish([]);
+        }),
+      250
+    );
     return () => clearTimeout(t);
-  }, [s, font.id, font.family, font.scale, customCount, loaded, cover, prefs]);
+    // font.family changes whenever the letters do, so it also covers the variants.
+  }, [s, font.family, font.scale, loaded, cover, who]);
 
   // Draw the selected page into the visible canvas.
   useEffect(() => {
@@ -205,29 +272,6 @@ export default function HandwritingApp({ prefs }: { prefs: Prefs }) {
       <input type={type} value={s.title[key]} onChange={(e) => setTitle({ [key]: e.target.value })} />
     </label>
   );
-
-  async function onFontFile(e: React.ChangeEvent<HTMLInputElement>) {
-    const files = Array.from(e.target.files ?? []).slice(0, MAX_VARIANTS);
-    e.target.value = "";
-    if (!files.length) return;
-    if (files.some((f) => !/\.(ttf|otf|woff2?)$/i.test(f.name))) {
-      setStatus("Choose a .ttf, .otf, .woff or .woff2 font file.");
-      return;
-    }
-    try {
-      const kept = await loadFontFiles(files);
-      setCustomCount(files.length);
-      update({ fontId: CUSTOM_FONT_ID });
-      const what = files.length > 1 ? `${files.length} handwriting variants are` : "Your handwriting font is";
-      setStatus(
-        kept
-          ? `${what} ready. Saved in this browser.`
-          : `${what} ready, but too large to keep after you close this page.`
-      );
-    } catch {
-      setStatus("That file couldn’t be read as a font. Export it again as .ttf and retry.");
-    }
-  }
 
   // Inserts the PDF's text at the cursor, replacing any selection.
   async function onPdfFile(e: React.ChangeEvent<HTMLInputElement>) {
@@ -316,11 +360,16 @@ export default function HandwritingApp({ prefs }: { prefs: Prefs }) {
     });
   }
 
-  function removeCustomFont() {
-    forgetCustomFont();
-    setCustomCount(0);
-    if (s.fontId === CUSTOM_FONT_ID) update({ fontId: DEFAULTS.fontId });
-    setStatus("Your handwriting font was removed.");
+  function onFontSaved(saved: SavedFont) {
+    setLibrary((list) =>
+      list.some((f) => f.id === saved.id) ? list.map((f) => (f.id === saved.id ? saved : f)) : [...list, saved]
+    );
+    update({ fontId: saved.id });
+  }
+
+  function onFontDeleted(id: string) {
+    setLibrary((list) => list.filter((f) => f.id !== id));
+    if (s.fontId === id) update({ fontId: DEFAULTS.fontId });
   }
 
   // e.g. Test002_DIP_Assignment 1
@@ -329,8 +378,12 @@ export default function HandwritingApp({ prefs }: { prefs: Prefs }) {
     .filter(Boolean)
     .join("_");
 
-  function downloadPng() {
-    const page = pages[current];
+  const latestPages = () =>
+    redrawing.current ? new Promise<HTMLCanvasElement[]>((done) => waiting.current.push(done)) : Promise.resolve(drawn.current);
+
+  async function downloadPng() {
+    const out = await latestPages();
+    const page = out[Math.min(current, out.length - 1)];
     if (!page) return;
     page.toBlob((b) => b && downloadBlob(b, `${fileBase}_page-${current + 1}.png`), "image/png");
   }
@@ -340,7 +393,9 @@ export default function HandwritingApp({ prefs }: { prefs: Prefs }) {
     setBusy(true);
     setStatus("Building PDF…");
     try {
-      downloadBlob(await pagesToPdf(pages), `${fileBase}.pdf`);
+      const out = await latestPages();
+      if (!out.length) throw new Error("nothing drawn");
+      downloadBlob(await pagesToPdf(out), `${fileBase}.pdf`);
       setStatus("");
     } catch {
       setStatus("The PDF couldn’t be built. Download pages as PNG instead.");
@@ -402,7 +457,7 @@ export default function HandwritingApp({ prefs }: { prefs: Prefs }) {
           <div className="panel-head">
             <h2 id="prev-h">Handwriting</h2>
             <div className="row">
-              <button className="btn" onClick={() => update(prefs.preset)} title="Applies your preset (edit it in Settings)">
+              <button className="btn" onClick={() => update({ ...prefs.preset, slant: undefined, wordGap: undefined })} title="Applies your preset (edit it in Settings)">
                 {prefs.presetName || "My preset"}
               </button>
               <button className="btn" onClick={() => update({ seed: Math.floor(Math.random() * 1e9) })}>
@@ -428,24 +483,42 @@ export default function HandwritingApp({ prefs }: { prefs: Prefs }) {
                 </select>
               </label>
 
+              <MyFonts
+                current={library.find((f) => f.id === font.id)}
+                onSaved={onFontSaved}
+                onDeleted={onFontDeleted}
+                setStatus={setStatus}
+              />
+
               <div className="ctl">
-                Your handwriting
+                Your own style
                 <div className="row">
-                  <button
-                    className="btn small"
-                    onClick={() => fileRef.current?.click()}
-                    title={`Pick 1–${MAX_VARIANTS} files of the same handwriting; letters are mixed between them`}
-                  >
-                    Upload font file{customCount > 1 ? `s (${customCount})` : ""}
+                  <button type="button" className="btn small" onClick={() => setMatching(true)}>
+                    Match my writing
                   </button>
-                  {hasCustom && (
-                    <button className="btn small" onClick={removeCustomFont}>
-                      Remove
+                  {(s.slant !== undefined || s.wordGap !== undefined) && (
+                    <button
+                      type="button"
+                      className="btn small"
+                      title="Back to the usual slant and word spacing"
+                      onClick={() => update({ slant: undefined, wordGap: undefined })}
+                    >
+                      Reset spacing
                     </button>
                   )}
                 </div>
-                <input ref={fileRef} type="file" accept=".ttf,.otf,.woff,.woff2" multiple hidden onChange={onFontFile} />
               </div>
+              {matching && (
+                <MatchStyle
+                  font={font}
+                  onApply={(style) => update(style)}
+                  onClose={() => setMatching(false)}
+                  onSaved={(saved, stored) => {
+                    onFontSaved(saved);
+                    setStatus(stored ? `“${saved.name}” is ready.` : "Your font is ready, but this browser wouldn’t store it. Download a backup.");
+                  }}
+                />
+              )}
 
               <StyleControls v={s} set={update} />
 
@@ -514,7 +587,7 @@ export default function HandwritingApp({ prefs }: { prefs: Prefs }) {
           </div>
           {/* Redraws while typing are quick, so the veil only appears when one drags on. */}
           <Loading show={busy} />
-          <Loading show={rendering && !busy} delay={700} />
+          <Loading show={rendering && !busy} delay={700} passive />
 
           <div className="foot">
             <div className="row">

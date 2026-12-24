@@ -1,23 +1,26 @@
 // PDF editing done entirely in the browser: files never leave the device.
 // pdf-lib edits page structure (merge, remove, resize); pdf.js draws pages (thumbnails, shrinking).
 
-import { PDFDocument, PageSizes } from "pdf-lib";
 import { openPdf } from "./pdfImport";
 
+// pdf-lib is large, so it is fetched when a tool is first run, not when the app opens.
+const pdfLib = async () => (await import("pdf-lib")).PDFDocument;
+
+// In points, the same values as pdf-lib's PageSizes.
 export const PAGE_SIZES = {
-  A4: PageSizes.A4,
-  A5: PageSizes.A5,
-  A3: PageSizes.A3,
-  Letter: PageSizes.Letter,
-  Legal: PageSizes.Legal,
+  A4: [595.28, 841.89],
+  A5: [419.53, 595.28],
+  A3: [841.89, 1190.55],
+  Letter: [612, 792],
+  Legal: [612, 1008],
 } as const;
 export type PageSizeName = keyof typeof PAGE_SIZES;
 
 const toBlob = (bytes: Uint8Array) => new Blob([bytes as BlobPart], { type: "application/pdf" });
-const load = async (f: File) => PDFDocument.load(await f.arrayBuffer(), { ignoreEncryption: true });
+const load = async (f: File) => (await pdfLib()).load(await f.arrayBuffer(), { ignoreEncryption: true });
 
 export async function mergePdfs(files: File[]): Promise<Blob> {
-  const out = await PDFDocument.create();
+  const out = await (await pdfLib()).create();
   for (const f of files) {
     const src = await load(f);
     for (const p of await out.copyPages(src, src.getPageIndices())) out.addPage(p);
@@ -28,14 +31,14 @@ export async function mergePdfs(files: File[]): Promise<Blob> {
 /** New PDF with only the given pages (0-based), in the given order. */
 export async function keepPages(file: File, keep: number[]): Promise<Blob> {
   const src = await load(file);
-  const out = await PDFDocument.create();
+  const out = await (await pdfLib()).create();
   for (const p of await out.copyPages(src, keep)) out.addPage(p);
   return toBlob(await out.save());
 }
 
 /** One image per page: on a fixed paper size (fitted, with a margin), or a page the size of the image. */
 export async function imagesToPdf(files: File[], size: PageSizeName | "image", margin = 24): Promise<Blob> {
-  const out = await PDFDocument.create();
+  const out = await (await pdfLib()).create();
   for (const f of files) {
     // Through a canvas so phone photos come out the right way up (EXIF rotation) and any browser format works.
     const bmp = await createImageBitmap(f);
@@ -51,6 +54,7 @@ export async function imagesToPdf(files: File[], size: PageSizeName | "image", m
     g.drawImage(bmp, 0, 0);
     bmp.close();
     const bytes = new Uint8Array(await (await canvasBlob(c, png ? "image/png" : "image/jpeg", 0.92)).arrayBuffer());
+    c.width = c.height = 0; // free the pixels before the next photo
     const img = png ? await out.embedPng(bytes) : await out.embedJpg(bytes);
 
     if (size === "image") {
@@ -72,7 +76,7 @@ export async function imagesToPdf(files: File[], size: PageSizeName | "image", m
 /** Scales every page onto a new paper size, keeping each page's orientation and centring it. */
 export async function resizePages(file: File, size: PageSizeName): Promise<Blob> {
   const src = await load(file);
-  const out = await PDFDocument.create();
+  const out = await (await pdfLib()).create();
   // Pages are scaled in place rather than embedded, because embedding fails on blank pages.
   // shortcut: link areas keep their old positions and /Rotate is not considered; handle them if either turns up.
   for (const p of await out.copyPages(src, src.getPageIndices())) {
@@ -101,8 +105,9 @@ export async function compressPdf(
   quality: number,
   onPage?: (done: number, total: number) => void
 ): Promise<Blob> {
+  const create = await pdfLib();
   const doc = await openPdf(await file.arrayBuffer());
-  const out = await PDFDocument.create();
+  const out = await create.create();
   try {
     for (let i = 1; i <= doc.numPages; i++) {
       const page = await doc.getPage(i);
@@ -116,6 +121,8 @@ export async function compressPdf(
       g.fillRect(0, 0, c.width, c.height);
       await page.render({ canvas: c, canvasContext: g, viewport: vp }).promise;
       const jpg = await out.embedJpg(new Uint8Array(await (await canvasBlob(c, "image/jpeg", quality)).arrayBuffer()));
+      c.width = c.height = 0;
+      page.cleanup();
       out.addPage([pt.width, pt.height]).drawImage(jpg, { x: 0, y: 0, width: pt.width, height: pt.height });
       onPage?.(i, doc.numPages);
     }
@@ -125,12 +132,12 @@ export async function compressPdf(
   return toBlob(await out.save());
 }
 
-/** Small preview of every page, for picking pages. */
-export async function pdfThumbnails(file: File, width = 160): Promise<HTMLCanvasElement[]> {
+/** Small preview of every page, for picking pages. Stops early once `cancelled` returns true. */
+export async function pdfThumbnails(file: File, width = 160, cancelled: () => boolean = () => false): Promise<HTMLCanvasElement[]> {
   const doc = await openPdf(await file.arrayBuffer());
   const out: HTMLCanvasElement[] = [];
   try {
-    for (let i = 1; i <= doc.numPages; i++) {
+    for (let i = 1; i <= doc.numPages && !cancelled(); i++) {
       const page = await doc.getPage(i);
       const vp = page.getViewport({ scale: width / page.getViewport({ scale: 1 }).width });
       const c = document.createElement("canvas");
@@ -141,6 +148,7 @@ export async function pdfThumbnails(file: File, width = 160): Promise<HTMLCanvas
       g.fillRect(0, 0, c.width, c.height);
       await page.render({ canvas: c, canvasContext: g, viewport: vp }).promise;
       out.push(c);
+      page.cleanup();
     }
   } finally {
     await doc.destroy();

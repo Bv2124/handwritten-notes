@@ -7,7 +7,8 @@ import PdfTools from "./PdfTools";
 import SettingsPanel from "./SettingsPanel";
 import Icon from "./Icon";
 
-const SPLASH_MS = 6000; // one full play of write4u-2-write-name-transparent.gif
+const SPLASH_GIF = "/gif/transparent/write4u-2-write-name-transparent.gif";
+const SPLASH_MS = 6000; // one full play of SPLASH_GIF
 
 type Tab = "write" | "pdf" | "settings";
 
@@ -46,10 +47,12 @@ export default function AppShell() {
 
   return (
     <>
+      {/* Fetched with the page, so the splash starts without waiting for the app to load first. */}
+      <link rel="preload" as="image" href={SPLASH_GIF} />
       {splash !== "gone" && (
         <div className="splash" data-fade={splash === "fade"} role="presentation" onClick={() => setSplash("fade")}>
           {splash !== "wait" && (
-            <img src="/gif/transparent/write4u-2-write-name-transparent.gif" alt="Write4U" onLoad={() => setGifLoaded(true)} />
+            <img src={SPLASH_GIF} alt="Write4U" onLoad={() => setGifLoaded(true)} />
           )}
         </div>
       )}

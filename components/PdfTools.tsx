@@ -250,6 +250,9 @@ function Merge({ files, setFiles, onAdd }: { files: File[]; setFiles: (f: File[]
   );
 }
 
+// Previews already drawn, so coming back to this tool doesn't draw them again.
+const previews = new WeakMap<File, HTMLCanvasElement[]>();
+
 function RemovePages({ file, setFile }: { file: File | null; setFile: (f: File | null) => void }) {
   const [thumbs, setThumbs] = useState<HTMLCanvasElement[]>([]);
   const [removed, setRemoved] = useState<Set<number>>(new Set());
@@ -260,10 +263,14 @@ function RemovePages({ file, setFile }: { file: File | null; setFile: (f: File |
     setRemoved(new Set());
     setThumbs([]);
     if (!file) return;
+    const done = previews.get(file);
+    if (done) return setThumbs(done);
     let stale = false;
     run("Reading pages…", async () => {
-      const t = await pdfThumbnails(file);
-      if (!stale) setThumbs(t);
+      const t = await pdfThumbnails(file, undefined, () => stale);
+      if (stale) return;
+      previews.set(file, t);
+      setThumbs(t);
     });
     return () => {
       stale = true;
