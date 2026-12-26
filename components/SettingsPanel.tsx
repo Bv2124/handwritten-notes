@@ -17,12 +17,12 @@ export default function SettingsPanel({ prefs, set, onManageData }: { prefs: Pre
       <section className="panel">
         <div className="panel-head">
           <h2>Title page details</h2>
-          <span className="muted">Used on every generated title page</span>
+          <span className="muted">Used on every generated title page. You can also fill these in under Options › Title page.</span>
         </div>
         <div className="form-grid">
-          {field("Name", "name")}
-          {field("Register number", "regNo")}
-          {field("University", "university")}
+          {field("Name", "name", "As it should appear on the title page")}
+          {field("Register / roll number", "regNo")}
+          {field("University or college", "university")}
           {field("Department or programme line", "department", "Leave empty to skip")}
         </div>
       </section>
@@ -35,11 +35,12 @@ export default function SettingsPanel({ prefs, set, onManageData }: { prefs: Pre
           </button>
         </div>
         <p className="muted pad">
-          One click on this button in the Handwriting tab applies everything below. The font and your text stay as they are.
+          “Apply” on the Handwriting tab sets everything below in one click, and the message it shows lets you undo it. The font and your text
+          stay as they are.
         </p>
         <div className="form-grid">
           <label className="ctl wide">
-            Button name
+            Preset name
             <input type="text" value={prefs.presetName} onChange={(e) => set({ ...prefs, presetName: e.target.value })} />
           </label>
         </div>

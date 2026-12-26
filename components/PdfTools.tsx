@@ -26,7 +26,7 @@ const TOOLS: { id: Tool; title: string; blurb: string; icon: Parameters<typeof I
   { id: "pages", title: "Remove pages", blurb: "Pick the pages you don’t want and drop them.", icon: "pages" },
   { id: "images", title: "Images to PDF", blurb: "Turn photos and scans into a single PDF.", icon: "image" },
   { id: "resize", title: "Resize PDF", blurb: "Make the file smaller, or change the paper size.", icon: "resize" },
-  { id: "docx", title: "Edit my docx", blurb: "Change the words in a Word file and save it again.", icon: "pen" },
+  { id: "docx", title: "Edit a Word file", blurb: "Change the words in a Word file and save it again.", icon: "pen" },
   { id: "docxpdf", title: "Word to PDF", blurb: "Turn a Word .docx into a PDF.", icon: "file" },
 ];
 
@@ -37,8 +37,8 @@ const baseName = (f: File) => f.name.replace(/\.[^.]+$/, "");
 
 export default function PdfTools() {
   const [tool, setTool] = useState<Tool>("merge");
-  // Held here so switching tools doesn't lose files: one PDF is shared by Remove pages and Resize,
-  // and the first one added in Merge becomes it, so the same file is never chosen twice.
+  // Held here so switching tools doesn't lose files: one PDF is shared by Remove pages and Resize. PDFs added in
+  // Merge are offered there with one click, but never put in without asking.
   const [pdf, setPdf] = useState<File | null>(null);
   const [merge, setMerge] = useState<File[]>([]);
   return (
@@ -61,15 +61,12 @@ export default function PdfTools() {
           <Merge
             files={merge}
             setFiles={setMerge}
-            onAdd={(added) => {
-              setMerge((prev) => [...prev, ...added]);
-              setPdf((cur) => cur ?? added[0]);
-            }}
+            onAdd={(added) => setMerge((prev) => [...prev, ...added])}
           />
         )}
-        {tool === "pages" && <RemovePages file={pdf} setFile={setPdf} />}
+        {tool === "pages" && <RemovePages file={pdf} setFile={setPdf} recent={merge} />}
         {tool === "images" && <Images />}
-        {tool === "resize" && <Resize file={pdf} setFile={setPdf} />}
+        {tool === "resize" && <Resize file={pdf} setFile={setPdf} recent={merge} />}
         {/* Kept mounted, so switching tools doesn't lose unsaved edits. */}
         <div hidden={tool !== "docx"}>
           <EditDocx />
@@ -84,28 +81,35 @@ export default function PdfTools() {
 }
 
 /** Runs a tool action with a busy flag and a friendly status line. */
+type Said = { text: string; error?: boolean };
+/** What a tool's job returns: a message, or a failure to show in red. */
+type Outcome = string | void | { error: string };
+
 function useRunner() {
   const [busy, setBusy] = useState(false);
-  const [status, setStatus] = useState("");
-  const run = async (working: string, job: () => Promise<string | void>) => {
+  const [said, setSaid] = useState<Said>({ text: "" });
+  const setStatus = (text: string, error?: boolean) => setSaid({ text, error });
+  const run = async (working: string, job: () => Promise<Outcome>) => {
     setBusy(true);
     setStatus(working);
     try {
-      setStatus((await job()) ?? "");
+      const out = await job();
+      if (out && typeof out === "object") setStatus(out.error, true);
+      else setStatus(out ?? "");
     } catch {
-      setStatus("That didn’t work. The file may be encrypted, damaged or not a PDF.");
+      setStatus("That didn’t work. The file may be encrypted, damaged or not a PDF.", true);
     } finally {
       setBusy(false);
     }
   };
-  return { busy, status, setStatus, run };
+  return { busy, status: said, setStatus, run };
 }
 
-function Status({ text, busy }: { text: string; busy?: boolean }) {
+function Status({ text, busy }: { text: Said; busy?: boolean }) {
   return (
     <>
-      <p className="status" role="status" aria-live="polite">
-        {text}
+      <p className="status" role={text.error ? "alert" : "status"} aria-live={text.error ? "assertive" : "polite"} data-tone={text.error ? "error" : undefined}>
+        {text.text}
       </p>
       <Loading show={!!busy} />
     </>
@@ -129,8 +133,11 @@ function DropZone({
 }) {
   const ref = useRef<HTMLInputElement>(null);
   const [over, setOver] = useState(false);
+  const [skipped, setSkipped] = useState<string[]>([]); // files of the wrong kind, named so the drop isn't silently ignored
   const take = (list: FileList | null) => {
-    const files = Array.from(list ?? []).filter(filter);
+    const all = Array.from(list ?? []);
+    const files = all.filter(filter);
+    setSkipped(all.filter((f) => !filter(f)).map((f) => f.name));
     if (files.length) onFiles(multiple ? files : files.slice(0, 1));
   };
   return (
@@ -155,6 +162,11 @@ function DropZone({
       <Icon name="upload" />
       <strong>{title}</strong>
       <span className="muted">{hint}</span>
+      {skipped.length > 0 && (
+        <span className="warn" role="alert">
+          {skipped.join(", ")} {skipped.length === 1 ? "isn’t" : "aren’t"} the right kind of file, so {skipped.length === 1 ? "it was" : "they were"} left out.
+        </span>
+      )}
       <input
         ref={ref}
         type="file"
@@ -241,7 +253,7 @@ function Merge({ files, setFiles, onAdd }: { files: File[]; setFiles: (f: File[]
             })
           }
         >
-          Merge {files.length > 1 ? files.length : ""} PDFs
+          {files.length > 1 ? `Merge ${files.length} PDFs` : "Merge PDFs"}
         </button>
       </ToolHead>
       <div className="tool-body">
@@ -263,7 +275,23 @@ function Merge({ files, setFiles, onAdd }: { files: File[]; setFiles: (f: File[]
 // Previews already drawn, so coming back to this tool doesn't draw them again.
 const previews = new WeakMap<File, HTMLCanvasElement[]>();
 
-function RemovePages({ file, setFile }: { file: File | null; setFile: (f: File | null) => void }) {
+/** PDFs added in Merge, offered with one click so the same file needn't be chosen again. */
+function Recent({ files, onPick }: { files: File[]; onPick: (f: File) => void }) {
+  if (!files.length) return null;
+  return (
+    <div className="recent">
+      <span className="muted">Or use a PDF you added in Merge:</span>
+      {files.map((f, i) => (
+        <button key={`${f.name}-${i}`} type="button" className="btn small" onClick={() => onPick(f)}>
+          <Icon name="file" />
+          {f.name}
+        </button>
+      ))}
+    </div>
+  );
+}
+
+function RemovePages({ file, setFile, recent }: { file: File | null; setFile: (f: File | null) => void; recent: File[] }) {
   const [thumbs, setThumbs] = useState<HTMLCanvasElement[]>([]);
   const [removed, setRemoved] = useState<Set<number>>(new Set());
   const { busy, status, setStatus, run } = useRunner();
@@ -292,7 +320,7 @@ function RemovePages({ file, setFile }: { file: File | null; setFile: (f: File |
     const next = new Set(removed);
     if (next.has(i)) next.delete(i);
     else if (next.size < thumbs.length - 1) next.add(i);
-    else return setStatus("A PDF needs at least one page.");
+    else return setStatus("A PDF needs at least one page.", true);
     setRemoved(next);
     setStatus("");
   };
@@ -316,12 +344,15 @@ function RemovePages({ file, setFile }: { file: File | null; setFile: (f: File |
             })
           }
         >
-          Remove {removed.size || ""} page{removed.size === 1 ? "" : "s"}
+          {removed.size ? `Remove ${removed.size} page${removed.size === 1 ? "" : "s"}` : "Remove pages"}
         </button>
       </ToolHead>
       <div className="tool-body">
         {!file ? (
-          <DropZone accept="application/pdf,.pdf" filter={isPdf} title="Drop a PDF here or click to choose" hint="Then click the pages you want to remove." onFiles={([f]) => setFile(f)} />
+          <>
+            <DropZone accept="application/pdf,.pdf" filter={isPdf} title="Drop a PDF here or click to choose" hint="Then click the pages you want to remove." onFiles={([f]) => setFile(f)} />
+            <Recent files={recent} onPick={setFile} />
+          </>
         ) : (
           <>
             <p className="muted">
@@ -410,7 +441,7 @@ const QUALITY = {
   high: { label: "Sharp", dpi: 180, q: 0.82, note: "Prints well" },
 } as const;
 
-function Resize({ file, setFile }: { file: File | null; setFile: (f: File | null) => void }) {
+function Resize({ file, setFile, recent }: { file: File | null; setFile: (f: File | null) => void; recent: File[] }) {
   const [mode, setMode] = useState<"shrink" | "paper">("shrink");
   const [quality, setQuality] = useState<keyof typeof QUALITY>("medium");
   const [size, setSize] = useState<PageSizeName>("A4");
@@ -444,7 +475,10 @@ function Resize({ file, setFile }: { file: File | null; setFile: (f: File | null
       </ToolHead>
       <div className="tool-body">
         {!file ? (
-          <DropZone accept="application/pdf,.pdf" filter={isPdf} title="Drop a PDF here or click to choose" hint="Shrink the file size or change its paper size." onFiles={([f]) => setFile(f)} />
+          <>
+            <DropZone accept="application/pdf,.pdf" filter={isPdf} title="Drop a PDF here or click to choose" hint="Shrink the file size or change its paper size." onFiles={([f]) => setFile(f)} />
+            <Recent files={recent} onPick={setFile} />
+          </>
         ) : (
           <div className="file-chip">
             <Icon name="file" />
@@ -509,16 +543,24 @@ function EditDocx() {
   const { busy, status, setStatus, run } = useRunner();
   const changed = docx ? texts.filter((t, i) => t !== docx.paragraphs[i].text).length : 0;
 
+  // Closing or reloading the browser tab with unsaved edits asks first, as closing the file here does.
+  useEffect(() => {
+    if (!changed) return;
+    const ask = (e: BeforeUnloadEvent) => e.preventDefault();
+    window.addEventListener("beforeunload", ask);
+    return () => window.removeEventListener("beforeunload", ask);
+  }, [changed]);
+
   const open = (f: File) =>
     run("Opening…", async () => {
       try {
         const d = await openDocx(f);
-        if (!d.paragraphs.length) return `${f.name} has no text to edit.`;
+        if (!d.paragraphs.length) return { error: `${f.name} has no text to edit.` };
         setDocx(d);
         setTexts(d.paragraphs.map((p) => p.text));
         return `${d.paragraphs.length} paragraph${d.paragraphs.length > 1 ? "s" : ""}. Change any of them, then save.`;
       } catch {
-        return `${f.name} can’t be opened. Choose a Word .docx file. For an old .doc, open it in Word and save it as .docx first.`;
+        return { error: `${f.name} can’t be opened. Choose a Word .docx file. For an old .doc, open it in Word and save it as .docx first.` };
       }
     });
 
@@ -548,7 +590,7 @@ function EditDocx() {
         if (!downloadBlob(blob, `${docx!.name.replace(/\.docx$/i, "")}-edited.docx`)) return "Download cancelled.";
         return `Saved with ${changed} changed paragraph${changed > 1 ? "s" : ""}.`;
       } catch {
-        return "That didn’t save. The document may be damaged.";
+        return { error: "That didn’t save. The document may be damaged." };
       }
     });
 
@@ -559,13 +601,13 @@ function EditDocx() {
         if (!downloadBlob(blob, `${docx!.name.replace(/\.docx$/i, "")}${changed ? "-edited" : ""}.pdf`)) return "Download cancelled.";
         return `Made a ${pages}-page PDF${changed ? " with your changes" : ""}.`;
       } catch {
-        return "That didn’t convert. The document may be damaged.";
+        return { error: "That didn’t convert. The document may be damaged." };
       }
     });
 
   return (
     <>
-      <ToolHead title="Edit my docx">
+      <ToolHead title="Edit a Word file">
         {docx && (
           <>
             <button className="btn" disabled={busy} onClick={close}>
@@ -671,7 +713,7 @@ function WordToPdf() {
         if (!downloadBlob(blob, `${file!.name.replace(/\.docx$/i, "")}.pdf`)) return "Download cancelled.";
         return `Made a ${pages}-page PDF.`;
       } catch {
-        return `${file!.name} can’t be converted. Choose a Word .docx file. For an old .doc, open it in Word and save it as .docx first.`;
+        return { error: `${file!.name} can’t be converted. Choose a Word .docx file. For an old .doc, open it in Word and save it as .docx first.` };
       }
     });
   return (

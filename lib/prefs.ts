@@ -56,10 +56,10 @@ export const DEFAULT_PRESET: Style = {
 };
 
 export const DEFAULT_PREFS: Prefs = {
-  name: "Testusername",
-  regNo: "Test002",
-  university: "xyz university",
-  department: "abc department",
+  name: "",
+  regNo: "",
+  university: "",
+  department: "",
   presetName: "Exam answer sheet",
   preset: DEFAULT_PRESET,
 };

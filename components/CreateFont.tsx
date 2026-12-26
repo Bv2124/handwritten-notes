@@ -21,7 +21,8 @@ import {
 } from "@/lib/glyphs";
 import { downloadBlob } from "@/lib/handwriting";
 import { openPdf } from "@/lib/pdfImport";
-import { INK_LEVEL, extractGlyphs, findMarkers, flatten, orderCorners, type Gray, type Point } from "@/lib/scanSheet";
+import { INK_LEVEL, orderCorners, type Gray, type Point } from "@/lib/scanSheet";
+import { cutSheet, readCanvas, readImage } from "@/lib/photoReader";
 import { templatePdf } from "@/lib/template";
 import NumberField from "./NumberField";
 import { useModal } from "./useModal";
@@ -57,16 +58,16 @@ function whiteCanvas(w: number, h: number) {
   return { c, g };
 }
 
-function toPhoto(name: string, key: string, c: HTMLCanvasElement): Photo {
-  const rgba = c.getContext("2d", { willReadFrequently: true })!.getImageData(0, 0, c.width, c.height).data;
-  // The darkest of the three colour channels, not brightness: light-blue ink and pencil stay dark enough
-  // to read (blue ink is dark in red), while the pale grey guide lines stay pale in every channel.
-  const gray = new Uint8Array(c.width * c.height);
-  for (let i = 0; i < gray.length; i++) gray[i] = Math.min(rgba[i * 4], rgba[i * 4 + 1], rgba[i * 4 + 2]);
-  const flat = flatten({ data: gray, w: c.width, h: c.height });
-  const auto = findMarkers(flat);
-  return { name, key, flat, url: c.toDataURL("image/jpeg", 0.8), corners: auto, auto, taps: [] };
-}
+/** The reading (in a background worker where the browser allows) turned into a photo to check. */
+const toPhoto = (name: string, key: string, r: { flat: Gray; auto: Point[] | null; url: string }): Photo => ({
+  name,
+  key,
+  flat: r.flat,
+  url: r.url,
+  corners: r.auto,
+  auto: r.auto,
+  taps: [],
+});
 
 /** A photo, or every page of a scanned PDF (as many as `room` allows), ready for finding the corners. */
 export async function readFile(file: File, room: number): Promise<Photo[]> {
@@ -82,24 +83,15 @@ export async function readFile(file: File, room: number): Promise<Photo[]> {
         const { c, g } = whiteCanvas(viewport.width, viewport.height);
         await page.render({ canvas: c, canvasContext: g, viewport }).promise;
         page.cleanup();
-        out.push(toPhoto(doc.numPages > 1 ? `${file.name}, page ${n}` : file.name, `${key}|${n}`, c));
+        out.push(toPhoto(doc.numPages > 1 ? `${file.name}, page ${n}` : file.name, `${key}|${n}`, await readCanvas(c)));
+        c.width = c.height = 0;
       }
       return out;
     } finally {
       await doc.destroy();
     }
   }
-  // A big photo (a 48 MP phone camera) is decoded straight to a working size instead of at full size,
-  // which can run a phone out of memory. 2400 across is the most the reading uses anyway.
-  const bmp = await createImageBitmap(
-    file,
-    file.size > 3_000_000 ? { imageOrientation: "from-image", resizeWidth: 2400, resizeQuality: "high" } : { imageOrientation: "from-image" }
-  );
-  const k = Math.min(1, 2400 / Math.max(bmp.width, bmp.height));
-  const { c, g } = whiteCanvas(bmp.width * k, bmp.height * k);
-  g.drawImage(bmp, 0, 0, c.width, c.height);
-  bmp.close();
-  return [toPhoto(file.name, key, c)];
+  return [toPhoto(file.name, key, await readImage(file))];
 }
 
 function drawGlyph(c: HTMLCanvasElement, g: Glyph | undefined, guides: boolean) {
@@ -452,12 +444,18 @@ export default function CreateFont({
     );
   }
 
-  function cut() {
+  async function cut() {
     setBusy(true);
     setStatus("Cutting out the letters…");
-    // A frame's pause so the message shows before the work starts.
-    setTimeout(() => {
-      const out = photos.map((p) => extractGlyphs(p.flat, p.corners!, level));
+    {
+      let out: Sheet[];
+      try {
+        out = await Promise.all(photos.map((p) => cutSheet(p.flat, p.corners!, level)));
+      } catch {
+        setBusy(false);
+        setStatus("The letters couldn’t be cut out of these photos. Check the corners, or try another photo.");
+        return;
+      }
       setBusy(false);
       if (!out.some((s) => s.length)) {
         setStatus("No writing found. Check the photo is the filled-in sheet, or raise the pen sensitivity.");
@@ -477,7 +475,7 @@ export default function CreateFont({
           (empty.length ? ` No writing found in copy ${empty.join(" and ")}: go back and check its corners, or remove it.` : "") +
           " Check them below."
       );
-    }, 30);
+    }
   }
 
   // From the user's pages nothing was printed, so the sets are "versions" of each letter rather than copies of a sheet.
@@ -508,10 +506,19 @@ export default function CreateFont({
   }
 
   /** Cuts the current copy from its photo again with another pen sensitivity, keeping letters fixed by hand. */
-  function recut(newLevel: number) {
+  async function recut(newLevel: number) {
     const from = source[copy];
     if (from == null || !photos[from]?.corners) return;
-    const fresh = extractGlyphs(photos[from].flat, photos[from].corners!, newLevel);
+    setBusy(true);
+    let fresh: Sheet;
+    try {
+      fresh = await cutSheet(photos[from].flat, photos[from].corners!, newLevel);
+    } catch {
+      setStatus("This copy couldn’t be cut again. Try another pen sensitivity.");
+      return;
+    } finally {
+      setBusy(false);
+    }
     const keep = new Set(edited[copy] ?? []);
     const mine = sheets![copy].filter((g) => keep.has(g.ch));
     setSheets(sheets!.map((s, i) => (i === copy ? [...fresh.filter((g) => !keep.has(g.ch)), ...mine] : s)));

@@ -258,7 +258,7 @@ function wordImage(word: Word, pageW: number) {
 // Letters most worth having in a personal font; shown as "still missing" while labelling.
 const COMMON = "abcdefghijklmnopqrstuvwxyz";
 
-type Step = "todo" | "active" | "done";
+type Step = "todo" | "open" | "active" | "done"; // open: available now, but not the step in progress
 
 /** One numbered step of the tool, with its state shown as a number, a tick, or highlighted. */
 function StepCard({ n, state, title, summary, optional, children }: {
@@ -609,7 +609,7 @@ export default function MatchStyle({
           <li>
             <StepCard
               n={3}
-              state={labelling ? "active" : "todo"}
+              state={labelling ? "active" : result && words.length > 0 ? "open" : "todo"}
               optional
               title="Make a font from your letters"
               summary={

@@ -23,13 +23,15 @@ import { EXAM_TEXT } from "@/lib/samples/exam";
 import { DIP_TEXT } from "@/lib/samples/dip";
 import { pdfFirstPage, pdfToText } from "@/lib/pdfImport";
 import { DOC_ACCEPT, docxToText } from "@/lib/docxImport";
-import { NOTES_KEY, PAPERS, type Prefs } from "@/lib/prefs";
+import { NOTES_KEY, PAPERS, type Identity, type Prefs, type Style } from "@/lib/prefs";
 import { TOOLS, type Edit } from "@/lib/format";
 import MatchStyle from "./MatchStyle";
 import MyFonts from "./MyFonts";
 import StyleControls, { OptGroup } from "./StyleControls";
 import Loading from "./Loading";
 import Icon from "./Icon";
+import { askConfirm } from "./ask";
+import Toast, { note, type Note, type Tone } from "./Toast";
 
 type Settings = {
   text: string;
@@ -69,7 +71,8 @@ const snapshot = ({ ink, size, gap, mess, paper, slant, wordGap, fittedTo }: Set
   fittedTo,
 });
 
-const EXAMS = ["Assignment - 1", "Assignment - 2", "CIA - 1", "CIA - 2", "Semester Examinations"];
+// Suggestions only: the Exam field takes any text.
+const EXAMS = ["Assignment - 1", "Assignment - 2", "CIA - 1", "CIA - 2", "Model Examination", "Semester Examinations"];
 
 const DEFAULTS: Settings = {
   text: SAMPLE_TEXT,
@@ -91,7 +94,7 @@ const DEFAULTS: Settings = {
   typedTitle: false,
   title: {
     exam: EXAMS[0],
-    className: "MCA",
+    className: "",
     subject: "",
     subjectCode: "",
     date: "",
@@ -101,13 +104,18 @@ const DEFAULTS: Settings = {
 
 const SETTINGS_KEY = NOTES_KEY;
 
-export default function HandwritingApp({ prefs, onManageData }: { prefs: Prefs; onManageData: () => void }) {
+export default function HandwritingApp({ prefs, setPrefs, onManageData }: { prefs: Prefs; setPrefs: (p: Prefs) => void; onManageData: () => void }) {
   const [s, setS] = useState<Settings>(DEFAULTS);
   const [loaded, setLoaded] = useState(false);
   const [library, setLibrary] = useState<SavedFont[]>([]); // personal fonts
   const [pages, setPages] = useState<HTMLCanvasElement[]>([]);
   const [current, setCurrent] = useState(0);
-  const [status, setStatus] = useState("");
+  // Messages go to a toast at the bottom of the screen, so they are seen wherever the button was.
+  const [toast, setToast] = useState<Note | null>(null);
+  const setStatus = useCallback((text: string, tone?: Tone, action?: Note["action"]) => setToast(note(text, tone, action)), []);
+  const closeToast = useCallback(() => setToast(null), []);
+  // Phones show one panel at a time: your text, or the pages.
+  const [view, setView] = useState<"text" | "pages">("text");
   const [busy, setBusy] = useState(false);
   const [rendering, setRendering] = useState(false); // pages are being redrawn after a change
   // The uploaded title page. Kept with the fonts (so "clear all" in Your data removes it) and restored on load.
@@ -171,9 +179,9 @@ export default function HandwritingApp({ prefs, onManageData }: { prefs: Prefs; 
       // When the saved fonts couldn't be read this time, the choice is drawn with the default but not forgotten:
       // the saved setting only changes if the user picks another font.
       if (![...mine, ...HAND_FONTS].some((f) => f.id === next.fontId) && !failed) next.fontId = DEFAULTS.fontId;
-      if (failed) setStatus("Your saved fonts couldn’t be opened just now. Reload the page to try again; nothing has been deleted.");
+      if (failed) setStatus("Your saved fonts couldn’t be opened just now. Reload the page to try again; nothing has been deleted.", "error");
       else if (skipped.length)
-        setStatus(`${skipped.map((n) => `“${n}”`).join(", ")} couldn’t be loaded. ${skipped.length === 1 ? "It is" : "They are"} still listed under “Your data”, where you can back up or delete ${skipped.length === 1 ? "it" : "them"}.`);
+        setStatus(`${skipped.map((n) => `“${n}”`).join(", ")} couldn’t be loaded. ${skipped.length === 1 ? "It is" : "They are"} still listed under “Your data”, where you can back up or delete ${skipped.length === 1 ? "it" : "them"}.`, "error");
       if (!PAPERS.includes(next.paper)) next.paper = DEFAULTS.paper; // old saves had lined/grid
       stored.current = JSON.stringify(next);
       setS(next);
@@ -194,7 +202,7 @@ export default function HandwritingApp({ prefs, onManageData }: { prefs: Prefs; 
       localStorage.setItem(SETTINGS_KEY, json);
       stored.current = json;
     } catch {
-      setStatus("This browser couldn’t save your latest changes. Keep a copy of your text before closing.");
+      setStatus("This browser couldn’t save your latest changes. Keep a copy of your text before closing.", "error");
     }
   }, []);
 
@@ -307,7 +315,7 @@ export default function HandwritingApp({ prefs, onManageData }: { prefs: Prefs; 
       () =>
         draw().catch(() => {
           if (cancelled()) return;
-          setStatus("The pages couldn’t be drawn. Undo your last change and try again.");
+          setStatus("The pages couldn’t be drawn. Undo your last change and try again.", "error");
           finish([]);
         }),
       250
@@ -329,10 +337,16 @@ export default function HandwritingApp({ prefs, onManageData }: { prefs: Prefs; 
   const words = s.text.trim() ? s.text.trim().split(/\s+/).length : 0;
 
   const setTitle = (patch: Partial<TitleInfo>) => update({ title: { ...s.title, ...patch } });
-  const titleField = (label: string, key: keyof TitleInfo, type = "text") => (
+  const titleField = (label: string, key: keyof TitleInfo, type = "text", placeholder?: string) => (
     <label className="ctl">
       {label}
-      <input type={type} value={s.title[key]} onChange={(e) => setTitle({ [key]: e.target.value })} />
+      <input type={type} value={s.title[key]} placeholder={placeholder} onChange={(e) => setTitle({ [key]: e.target.value })} />
+    </label>
+  );
+  const whoField = (label: string, key: keyof Identity) => (
+    <label className="ctl">
+      {label}
+      <input type="text" value={prefs[key]} onChange={(e) => setWho({ [key]: e.target.value })} />
     </label>
   );
 
@@ -352,8 +366,8 @@ export default function HandwritingApp({ prefs, onManageData }: { prefs: Prefs; 
             ? "old"
             : "other";
     if (kind === "old")
-      return setStatus(`${file.name} can’t be read here. Open it in Word (or Docs) and save it as a .docx or PDF, then import that.`);
-    if (kind === "other") return setStatus(`${file.name} isn’t a document. Choose a PDF, a Word .docx or a .txt file.`);
+      return setStatus(`${file.name} can’t be read here. Open it in Word (or Docs) and save it as a .docx or PDF, then import that.`, "error");
+    if (kind === "other") return setStatus(`${file.name} isn’t a document. Choose a PDF, a Word .docx or a .txt file.`, "error");
     setBusy(true);
     setStatus(`Reading ${file.name}…`);
     try {
@@ -362,7 +376,8 @@ export default function HandwritingApp({ prefs, onManageData }: { prefs: Prefs; 
         setStatus(
           kind === "pdf"
             ? `No text found in ${file.name}. It looks like a scan: scanned pages need OCR first.`
-            : `${file.name} has no text in it.`
+            : `${file.name} has no text in it.`,
+          "error"
         );
         return;
       }
@@ -373,18 +388,19 @@ export default function HandwritingApp({ prefs, onManageData }: { prefs: Prefs; 
         return { ...prev, text: prev.text.slice(0, start) + text + prev.text.slice(end) };
       });
       const n = text.split(/\s+/).length;
-      const note =
+      const hint =
         kind === "pdf"
           ? "Check headings and tables: the PDF layout is only guessed."
           : kind === "docx"
             ? "Headings, lists, bold and tables are kept. Pictures and equations are left out."
             : "";
-      setStatus(`Added ${n} ${n === 1 ? "word" : "words"} from ${file.name} to Your text. ${note}`.trim());
+      setStatus(`Added ${n} ${n === 1 ? "word" : "words"} from ${file.name} to Your text. ${hint}`.trim(), "success");
     } catch {
       setStatus(
         kind === "pdf"
           ? `${file.name} couldn’t be read. It may be password-protected or damaged.`
-          : `${file.name} couldn’t be read. It may be damaged; try saving it again from Word.`
+          : `${file.name} couldn’t be read. It may be damaged; try saving it again from Word.`,
+        "error"
       );
     } finally {
       setBusy(false);
@@ -421,9 +437,9 @@ export default function HandwritingApp({ prefs, onManageData }: { prefs: Prefs; 
           URL.revokeObjectURL(url);
         }
       }
-      setStatus(`Using ${file.name} as the title page.`);
+      setStatus(`Using ${file.name} as the title page.`, "success");
     } catch {
-      setStatus("That file couldn’t be read as an image or PDF.");
+      setStatus("That file couldn’t be read as an image or PDF.", "error");
     } finally {
       setBusy(false);
     }
@@ -449,8 +465,34 @@ export default function HandwritingApp({ prefs, onManageData }: { prefs: Prefs; 
       setS((prev) => ({ ...prev, text: prev.text.slice(0, start) + line + prev.text.slice(end) }));
       setStatus("Image added. It is drawn in your ink colour on the page.");
     } catch {
-      setStatus("That image couldn’t be read. Try copying it again.");
+      setStatus("That image couldn’t be read. Try copying it again.", "error");
     }
+  }
+
+  /** Applies the preset from Settings. The settings it replaced can be put back from the message. */
+  function applyPreset() {
+    const before = settingsRef.current;
+    const keys = Object.keys(prefs.preset) as (keyof Style)[];
+    const undo: Partial<Settings> = Object.fromEntries(keys.map((k) => [k, before[k]]));
+    Object.assign(undo, { slant: before.slant, wordGap: before.wordGap, undoMatch: before.undoMatch, fittedTo: before.fittedTo });
+    update({ ...prefs.preset, slant: undefined, wordGap: undefined, undoMatch: undefined, fittedTo: undefined });
+    setStatus(`“${prefs.presetName || "Preset"}” applied: size, line gap, messiness, paper, look, ink and extras. Your text and font are unchanged.`, "success", {
+      label: "Undo",
+      run: () => {
+        update(undo);
+        setStatus("Your settings from before the preset are back.");
+      },
+    });
+  }
+
+  const setWho = (patch: Partial<Identity>) => setPrefs({ ...prefs, ...patch });
+
+  /** Puts an example in the editor. Text you wrote yourself is only replaced after you say so. */
+  async function loadExample(text: string, name: string) {
+    const mine = s.text.trim() && ![SAMPLE_TEXT, EXAM_TEXT, DIP_TEXT].some((x) => x.trim() === s.text.trim());
+    if (mine && !(await askConfirm(`Replace your text with the ${name}? What is in the editor now will be lost.`, { ok: "Replace my text", cancel: "Keep my text", danger: true })))
+      return;
+    update({ text });
   }
 
   // Runs a toolbar edit on the editor's selection, then puts the selection back.
@@ -492,7 +534,7 @@ export default function HandwritingApp({ prefs, onManageData }: { prefs: Prefs; 
   const fileBase = [prefs.regNo, s.title.subject, s.title.exam.replace(/\s*-\s*/g, " ")]
     .map((x) => x.trim())
     .filter(Boolean)
-    .join("_");
+    .join("_") || "handwriting";
 
   const latestPages = () =>
     redrawing.current ? new Promise<HTMLCanvasElement[]>((done) => waiting.current.push(done)) : Promise.resolve(drawn.current);
@@ -514,7 +556,7 @@ export default function HandwritingApp({ prefs, onManageData }: { prefs: Prefs; 
       downloadBlob(await pagesToPdf(out), `${fileBase}.pdf`);
       setStatus("");
     } catch {
-      setStatus("The PDF couldn’t be built. Download pages as PNG instead.");
+      setStatus("The PDF couldn’t be built. Download pages as PNG instead.", "error");
     } finally {
       setBusy(false);
     }
@@ -523,7 +565,16 @@ export default function HandwritingApp({ prefs, onManageData }: { prefs: Prefs; 
   return (
     <>
       <main className="layout">
-        <section className="panel" aria-labelledby="edit-h">
+        {/* Phones only: one panel at a time, with the switch kept in view. */}
+        <div className="view-switch seg" role="group" aria-label="Show">
+          <button type="button" aria-pressed={view === "text"} onClick={() => setView("text")}>
+            Your text
+          </button>
+          <button type="button" aria-pressed={view === "pages"} onClick={() => setView("pages")}>
+            Pages{pages.length ? ` (${pages.length})` : ""}
+          </button>
+        </div>
+        <section className="panel" aria-labelledby="edit-h" data-phone-off={view !== "text"}>
           <div className="panel-head">
             <h2 id="edit-h">Your text</h2>
             <span className="muted">{words} {words === 1 ? "word" : "words"}</span>
@@ -554,11 +605,11 @@ export default function HandwritingApp({ prefs, onManageData }: { prefs: Prefs; 
           </details>
           <div className="hint">
             <span className="row">
-              <button className="btn small" onClick={() => update({ text: EXAM_TEXT })}>
-                Load exam example
+              <button className="btn small" onClick={() => loadExample(EXAM_TEXT, "security exam example")}>
+                Example: security exam
               </button>
-              <button className="btn small" onClick={() => update({ text: DIP_TEXT })}>
-                Load DIP example
+              <button className="btn small" onClick={() => loadExample(DIP_TEXT, "image processing exam example")}>
+                Example: image processing exam
               </button>
               <button className="btn small" onClick={() => pdfRef.current?.click()} disabled={busy}>
                 Import PDF or Word
@@ -572,19 +623,28 @@ export default function HandwritingApp({ prefs, onManageData }: { prefs: Prefs; 
           </div>
         </section>
 
-        <section className="panel" aria-labelledby="prev-h">
+        <section className="panel" aria-labelledby="prev-h" data-phone-off={view !== "pages"}>
           <div className="panel-head">
             <h2 id="prev-h">Handwriting</h2>
-            <div className="row">
-              <button className="btn" onClick={() => update({ ...prefs.preset, slant: undefined, wordGap: undefined, undoMatch: undefined, fittedTo: undefined })} title="Applies your preset (edit it in Settings)">
-                {prefs.presetName || "My preset"}
+            <div className="row preview-actions">
+              <button
+                className="btn preset-btn"
+                onClick={applyPreset}
+                title={`Applies your preset “${prefs.presetName || "Preset"}”: size, line gap, messiness, paper, look, ink and extras. Edit it in Settings.`}
+              >
+                Apply {prefs.presetName ? `“${prefs.presetName}”` : "preset"}
               </button>
-              <button className="btn" onClick={() => update({ seed: Math.floor(Math.random() * 1e9) })}>
+              <button className="btn" onClick={() => update({ seed: Math.floor(Math.random() * 1e9) })} title="Redraws every letter a little differently">
                 Shuffle strokes
               </button>
-              <button className="btn primary" onClick={downloadPdf} disabled={busy || !pages.length}>
-                Download PDF
-              </button>
+              <span className="downloads">
+                <button className="btn" onClick={downloadPng} disabled={!pages.length} title="Only the page on screen">
+                  Page as PNG
+                </button>
+                <button className="btn primary" onClick={downloadPdf} disabled={busy || !pages.length}>
+                  Download PDF
+                </button>
+              </span>
             </div>
           </div>
 
@@ -628,44 +688,37 @@ export default function HandwritingApp({ prefs, onManageData }: { prefs: Prefs; 
                     onSaved={onFontSaved}
                     onDeleted={onFontDeleted}
                     setStatus={setStatus}
-                    onDocument={importDocument}
-                  />
-
-                  <div className="ctl">
-                    Your own style
-                    <span className="ctl-hint">Copies your size, ink, spacing and slant from pages you already wrote (about 1 minute).</span>
-                    <div className="row">
+                  >
+                    <button
+                      type="button"
+                      className="btn small"
+                      title="Copy your ink, size, spacing and slant from photos of your own pages, and optionally make a font from your letters"
+                      onClick={() => setMatching(true)}
+                    >
+                      Match my writing
+                    </button>
+                    {(s.undoMatch || s.slant !== undefined || s.wordGap !== undefined) && (
                       <button
                         type="button"
                         className="btn small"
-                        title="Copy your ink, size, spacing and slant from photos of your own pages, and optionally make a font from your letters"
-                        onClick={() => setMatching(true)}
+                        title="Puts back the ink, size, line gap, messiness, paper, slant and word gap you had before matching"
+                        onClick={() => {
+                          // Older saves have no snapshot; then only the two match-only settings are cleared.
+                          update({ slant: undefined, wordGap: undefined, fittedTo: undefined, ...s.undoMatch, undoMatch: undefined });
+                          setStatus("Your settings from before the match are back.");
+                        }}
                       >
-                        Match my writing
+                        Undo match
                       </button>
-                      {(s.undoMatch || s.slant !== undefined || s.wordGap !== undefined) && (
-                        <button
-                          type="button"
-                          className="btn small"
-                          title="Puts back the ink, size, line gap, messiness, paper, slant and word gap you had before matching"
-                          onClick={() => {
-                            // Older saves have no snapshot; then only the two match-only settings are cleared.
-                            update({ slant: undefined, wordGap: undefined, fittedTo: undefined, ...s.undoMatch, undoMatch: undefined });
-                            setStatus("Your settings from before the match are back.");
-                          }}
-                        >
-                          Undo match
-                        </button>
-                      )}
-                    </div>
-                    {s.fittedTo && s.fittedTo !== font.id && (s.slant !== undefined || s.wordGap !== undefined) && (
-                      <span className="ctl-hint">
-                        Your matched style was fitted to “{fonts.find((f) => f.id === s.fittedTo)?.label ?? "another font"}”, so it may
-                        look a little off in “{font.label}”. Run “Match my writing” again to fit it to this font.
-                      </span>
                     )}
-                  </div>
+                  </MyFonts>
                 </div>
+                {s.fittedTo && s.fittedTo !== font.id && (s.slant !== undefined || s.wordGap !== undefined) && (
+                  <span className="ctl-hint">
+                    Your matched style was fitted to “{fonts.find((f) => f.id === s.fittedTo)?.label ?? "another font"}”, so it may look a
+                    little off in “{font.label}”. Run “Match my writing” again to fit it to this font.
+                  </span>
+                )}
                 {notStored && (
                   <div className="notice" data-kind="warn" role="alert">
                     <span>
@@ -691,12 +744,13 @@ export default function HandwritingApp({ prefs, onManageData }: { prefs: Prefs; 
                   onApply={(style) => {
                     // The first snapshot is kept, so applying again (say, after a new font) still undoes to before matching.
                     setS((prev) => ({ ...prev, ...style, undoMatch: prev.undoMatch ?? snapshot(prev) }));
-                    setStatus("Your handwriting style is applied. Change size, line gap or messiness under Options, or choose “Undo match” to go back.");
+                    setStatus("Your handwriting style is applied. Change size, line gap or messiness under Options, or choose “Undo match” to go back.", "success");
                   }}
                   onClose={() => setMatching(false)}
                   onSaved={(saved, stored) => {
                     onFontSaved(saved, stored);
-                    setStatus(stored ? `“${saved.name}” is ready.` : "Your font is ready, but this browser wouldn’t store it. Download a backup.");
+                    if (stored) setStatus(`“${saved.name}” is ready.`, "success");
+                    else setStatus("Your font is ready, but this browser wouldn’t store it. Download a backup.", "error");
                   }}
                 />
               )}
@@ -717,8 +771,8 @@ export default function HandwritingApp({ prefs, onManageData }: { prefs: Prefs; 
                         value={s.ownTitle ? "own" : s.typedTitle ? "text" : "auto"}
                         onChange={(e) => update({ ownTitle: e.target.value === "own", typedTitle: e.target.value === "text" })}
                       >
-                        <option value="auto">Generated - Handwritten</option>
-                        <option value="text">Generated - Text</option>
+                        <option value="auto">Generated – handwritten</option>
+                        <option value="text">Generated – printed</option>
                         <option value="own">My own (image or PDF)</option>
                       </select>
                     </label>
@@ -748,15 +802,21 @@ export default function HandwritingApp({ prefs, onManageData }: { prefs: Prefs; 
 
                 {s.titlePage && !s.ownTitle && (
                   <div className="title-grid">
+                    {/* Your details live in Settings too; they are here so the whole title page is filled in one place. */}
+                    {whoField("Your name", "name")}
+                    {whoField("Register / roll number", "regNo")}
+                    {whoField("University or college", "university")}
+                    {whoField("Department (optional)", "department")}
                     <label className="ctl">
-                      Exam
-                      <select value={s.title.exam} onChange={(e) => setTitle({ exam: e.target.value })}>
+                      Exam or assignment
+                      <input type="text" list="exam-names" value={s.title.exam} onChange={(e) => setTitle({ exam: e.target.value })} />
+                      <datalist id="exam-names">
                         {EXAMS.map((x) => (
-                          <option key={x}>{x}</option>
+                          <option key={x} value={x} />
                         ))}
-                      </select>
+                      </datalist>
                     </label>
-                    {titleField("Class", "className")}
+                    {titleField("Class", "className", "text", "e.g. MCA, B.Sc. Physics")}
                     {titleField("Subject", "subject")}
                     {titleField("Subject code (optional)", "subjectCode")}
                     {titleField("Date (optional)", "date", "date")}
@@ -769,8 +829,8 @@ export default function HandwritingApp({ prefs, onManageData }: { prefs: Prefs; 
                         onChange={(e) => setTitle({ session: e.target.value })}
                       >
                         <option value="">None</option>
-                        <option>Forenoon</option>
-                        <option>Afternoon</option>
+                        <option value="Forenoon">Forenoon (morning)</option>
+                        <option value="Afternoon">Afternoon</option>
                       </select>
                     </label>
                   </div>
@@ -820,15 +880,10 @@ export default function HandwritingApp({ prefs, onManageData }: { prefs: Prefs; 
                 <Thumb key={i} page={p} index={i} active={i === current} onSelect={() => setCurrent(i)} />
               ))}
             </div>
-            <button className="btn" onClick={downloadPng} disabled={!pages.length}>
-              Download page as PNG
-            </button>
           </div>
-          <p className="status" role="status" aria-live="polite">
-            {status}
-          </p>
         </section>
       </main>
+      <Toast note={toast} onClose={closeToast} />
     </>
   );
 }

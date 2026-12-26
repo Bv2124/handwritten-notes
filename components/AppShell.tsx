@@ -10,12 +10,13 @@ import Icon from "./Icon";
 
 const SPLASH_GIF = "/gif/transparent/write4u-2-write-name-transparent.gif";
 const SPLASH_MS = 6000; // one full play of SPLASH_GIF
+const SPLASH_SEEN = "w4u-splash-seen"; // in sessionStorage
 
 type Tab = "write" | "pdf" | "settings" | "data";
 
 const TABS: { id: Tab; label: string; icon: Parameters<typeof Icon>[0]["name"]; sub: string }[] = [
   { id: "write", label: "Handwriting", icon: "pen", sub: "Type or paste on the left. Your handwriting appears on the right, ready to download." },
-  { id: "pdf", label: "PDF tools", icon: "files", sub: "Merge, trim, convert and resize PDFs, and edit Word files, without leaving the page." },
+  { id: "pdf", label: "PDF & Word", icon: "files", sub: "Merge, trim, convert and resize PDFs, and edit Word files, without leaving the page." },
   { id: "settings", label: "Settings", icon: "settings", sub: "Your title page details and your one-click preset." },
   { id: "data", label: "Your data", icon: "lock", sub: "Everything is kept in this browser only. See what is saved and delete it." },
 ];
@@ -28,7 +29,26 @@ export default function AppShell() {
   // Opening splash. The GIF is only attached after the page has mounted and its clock starts when it has
   // loaded, so it always plays from its first frame to its last (150 frames, 6 s) before fading out.
   const [splash, setSplash] = useState<"wait" | "play" | "fade" | "gone">("wait");
-  useEffect(() => setSplash("play"), []);
+  // Shown once per browser session, not on every reload, and skipped for people who ask for less motion.
+  // Esc, Enter or Space skips it, as does a click.
+  useEffect(() => {
+    let seen = false;
+    try {
+      seen = sessionStorage.getItem(SPLASH_SEEN) === "1";
+      sessionStorage.setItem(SPLASH_SEEN, "1");
+    } catch {
+      // storage blocked: show it
+    }
+    setSplash(seen || window.matchMedia("(prefers-reduced-motion: reduce)").matches ? "gone" : "play");
+  }, []);
+  useEffect(() => {
+    if (splash === "gone" || splash === "fade") return;
+    const skip = (e: KeyboardEvent) => {
+      if (e.key === "Escape" || e.key === "Enter" || e.key === " ") setSplash("fade");
+    };
+    window.addEventListener("keydown", skip);
+    return () => window.removeEventListener("keydown", skip);
+  }, [splash]);
   useEffect(() => {
     if (splash !== "fade") return;
     const t = setTimeout(() => setSplash("gone"), 500);
@@ -49,9 +69,20 @@ export default function AppShell() {
     savePrefs(p);
   };
 
+  // Tabs follow the usual keyboard pattern: arrows (and Home/End) move between them, Tab goes into the panel.
+  const onTabKey = (e: React.KeyboardEvent) => {
+    const i = TABS.findIndex((t) => t.id === tab);
+    const to = { ArrowRight: i + 1, ArrowLeft: i - 1, Home: 0, End: TABS.length - 1 }[e.key];
+    if (to === undefined) return;
+    e.preventDefault();
+    const next = TABS[(to + TABS.length) % TABS.length].id;
+    setTab(next);
+    document.getElementById(`tab-${next}`)?.focus();
+  };
+
   const onCleared = (what: Cleared) => {
     if (what.prefs) setPrefs(loadPrefs());
-    if (what.notes || what.fonts) setWriteKey((k) => k + 1);
+    if (what.notes || what.fonts || what.cover) setWriteKey((k) => k + 1);
   };
 
   return (
@@ -77,9 +108,17 @@ export default function AppShell() {
           </h1>
           <p>{TABS.find((t) => t.id === tab)!.sub}</p>
         </div>
-        <nav className="tabs" role="tablist" aria-label="Sections">
+        <nav className="tabs" role="tablist" aria-label="Sections" onKeyDown={onTabKey}>
           {TABS.map((t) => (
-            <button key={t.id} role="tab" aria-selected={tab === t.id} onClick={() => setTab(t.id)}>
+            <button
+              key={t.id}
+              id={`tab-${t.id}`}
+              role="tab"
+              aria-selected={tab === t.id}
+              aria-controls={`panel-${t.id}`}
+              tabIndex={tab === t.id ? 0 : -1}
+              onClick={() => setTab(t.id)}
+            >
               <Icon name={t.icon} />
               {t.label}
             </button>
@@ -88,20 +127,22 @@ export default function AppShell() {
       </header>
 
       {/* Kept mounted while hidden so the handwriting pages and PDF work survive a tab switch. */}
-      <div hidden={tab !== "write"}>
-        <HandwritingApp key={writeKey} prefs={prefs} onManageData={() => (setTab("data"), window.scrollTo({ top: 0 }))} />
+      <div id="panel-write" role="tabpanel" aria-labelledby="tab-write" hidden={tab !== "write"}>
+        <HandwritingApp key={writeKey} prefs={prefs} setPrefs={updatePrefs} onManageData={() => (setTab("data"), window.scrollTo({ top: 0 }))} />
       </div>
-      <div hidden={tab !== "pdf"}>
+      <div id="panel-pdf" role="tabpanel" aria-labelledby="tab-pdf" hidden={tab !== "pdf"}>
         <PdfTools />
       </div>
-      {tab === "settings" && <SettingsPanel prefs={prefs} set={updatePrefs} onManageData={() => setTab("data")} />}
-      {tab === "data" && <DataPanel onCleared={onCleared} />}
+      <div id="panel-settings" role="tabpanel" aria-labelledby="tab-settings" hidden={tab !== "settings"}>
+        {tab === "settings" && <SettingsPanel prefs={prefs} set={updatePrefs} onManageData={() => setTab("data")} />}
+      </div>
+      <div id="panel-data" role="tabpanel" aria-labelledby="tab-data" hidden={tab !== "data"}>
+        {tab === "data" && <DataPanel onCleared={onCleared} />}
+      </div>
 
       <footer className="site-foot">
-        <span>
-          © {new Date().getFullYear()} Write4U · Built by 
-        </span>
-        <a className="maker" href="https://bv2124.vercel.app/" target="_blank" rel="noopener noreferrer" aria-label="BV2124, opens in a new tab">
+        <span>© {new Date().getFullYear()} Write4U · Built by</span>
+        <a className="maker" href="https://bv2124.vercel.app/" target="_blank" rel="noopener noreferrer" aria-label="Bv2124, opens in a new tab">
           Bv2124
         </a>
       </footer>

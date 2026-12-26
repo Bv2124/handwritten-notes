@@ -207,11 +207,12 @@ body {
   padding: 0;
 }
 .sw[aria-pressed="true"] { outline: 2px solid var(--accent); }
+@media (prefers-color-scheme: dark) { .sw:not([aria-pressed="true"]) { outline-color: #59627a; } }
 
 .splash { position: fixed; inset: 0; z-index: 100; display: grid; place-items: center; background: var(--bg); transition: opacity 0.5s ease; }
 .splash[data-fade="true"] { opacity: 0; pointer-events: none; }
 .splash img { width: min(460px, 70vw); height: auto; }
-.loading { position: fixed; inset: 0; z-index: 50; display: grid; place-items: center; background: rgba(255, 255, 255, 0.5); }
+.loading { position: fixed; inset: 0; z-index: 50; display: grid; place-items: center; background: color-mix(in srgb, var(--bg) 55%, transparent); }
 .loading img { width: min(320px, 60vw); height: auto; }
 .stage {
   flex: 1;
@@ -279,16 +280,13 @@ body {
   .layout { grid-template-columns: minmax(0, 1fr); }
   .appbar { padding-top: 14px; padding-bottom: 0; }
   .tabs { width: 100%; }
-  .tabs button { flex: 1; justify-content: center; padding: 7px 8px; }
+  .tabs button { flex: 1; justify-content: center; padding: 7px 8px; white-space: nowrap; }
   .editor { min-height: 38vh; }
   .stage { padding: 12px; min-height: auto; }
 }
 @media (max-width: 600px) {
   body { font-size: 14px; }
   .tabs button { font-size: 13px; gap: 5px; }
-  .tool-grid { grid-template-columns: 1fr 1fr; gap: 8px; }
-  .tool-card { flex-direction: column; gap: 8px; padding: 10px; }
-  .tool-card .muted { display: none; }
   .panel-head { flex-wrap: wrap; gap: 8px; }
   .panel-head .row { flex-wrap: wrap; }
   .foot { flex-wrap: wrap; justify-content: center; gap: 10px; }
@@ -332,6 +330,14 @@ body {
 }
 .tool-card[aria-pressed="true"] .tool-icon { background: var(--accent); color: var(--accent-text); }
 .tool-body { padding: 16px; display: grid; gap: 14px; }
+/* Six tools: one row of six on wide screens, two rows of three in between, a compact two-column grid on phones. */
+@media (min-width: 1300px) { .tool-grid { grid-template-columns: repeat(6, minmax(0, 1fr)); } }
+@media (min-width: 601px) and (max-width: 1299px) { .tool-grid { grid-template-columns: repeat(3, minmax(0, 1fr)); } }
+@media (max-width: 600px) {
+  .tool-grid { grid-template-columns: 1fr 1fr; gap: 8px; }
+  .tool-card { flex-direction: column; gap: 8px; padding: 10px; }
+  .tool-card .muted { display: none; }
+}
 .ctl.inline { flex-direction: row; align-items: center; gap: 8px; }
 
 .drop {
@@ -348,6 +354,8 @@ body {
 }
 .drop .icon { width: 28px; height: 28px; color: var(--accent); margin-bottom: 4px; }
 .drop:hover, .drop[data-over="true"] { border-color: var(--accent); background: var(--accent-soft); }
+.drop > * { pointer-events: none; }
+.drop .warn { margin-top: 6px; }
 
 .queue { list-style: none; margin: 0; padding: 0; display: grid; gap: 8px; }
 .queue li, .file-chip {
@@ -441,7 +449,7 @@ body {
   display: inline-flex;
   align-items: center;
   gap: 4px;
-  padding: 4px 10px 4px 12px;
+  padding: 4px 12px;
   border-radius: 999px;
   border: 1px solid var(--line);
   background: var(--surface);
@@ -524,7 +532,18 @@ details.more[open] > summary { margin-bottom: 6px; }
 @media (max-width: 600px) {
   /* Full-screen on phones, with one scroll area instead of boxes that scroll inside it. */
   .maker-dialog { width: 100vw; max-width: 100vw; height: 100dvh; max-height: 100dvh; margin: 0; border-radius: 0; }
-  .cells, .words { max-height: none; overflow: visible; }
+  .words { max-height: none; overflow: visible; }
+  /* Letters in one sideways strip, so the drawing pad sits right under them instead of below ~90 boxes. */
+  .cells {
+    grid-template-columns: none;
+    grid-auto-flow: column;
+    grid-auto-columns: 56px;
+    max-height: none;
+    overflow-x: auto;
+    overflow-y: hidden;
+    padding-bottom: 8px;
+    overscroll-behavior-x: contain;
+  }
 }
 
 .measured { display: grid; grid-template-columns: repeat(auto-fill, minmax(118px, 1fr)); gap: 8px; margin: 4px 0 12px; }
@@ -555,7 +574,6 @@ details.more[open] > summary { margin-bottom: 6px; }
 .ask-dialog p, .ask-dialog label { display: block; margin: 0 0 12px; font-size: 15px; line-height: 1.45; }
 .ask-dialog input[type="text"] { width: 100%; margin-bottom: 12px; font: inherit; color: var(--text); background: var(--field); border: 1px solid var(--line); border-radius: 8px; padding: 8px 10px; }
 .ask-dialog .row { justify-content: flex-end; }
-.btn.danger { background: var(--danger); border-color: var(--danger); color: #fff; font-weight: 500; }
 .measured [data-off] dd { text-decoration: line-through; opacity: 0.55; }
 .measured label { display: inline-flex; gap: 6px; align-items: center; cursor: pointer; }
 .detected { margin: 8px 0 0; }
@@ -624,7 +642,7 @@ details.more[open] > summary { margin-bottom: 6px; }
 .ctl-head { display: flex; gap: 6px; }
 .row.top { align-items: flex-end; gap: 12px 18px; }
 .title-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(170px, 1fr)); gap: 10px 14px; }
-.title-grid .ctl input { width: 100%; min-width: 0; }
+.title-grid .ctl input, .title-grid .ctl select { width: 100%; min-width: 0; box-sizing: border-box; }
 
 /* Number field: label, − [value] +, then the slider. */
 .nf { gap: 2px; }
@@ -773,6 +791,10 @@ details.more[open] > summary { margin-bottom: 6px; }
   .trust { grid-template-columns: minmax(0, 1fr); padding: 16px; }
   .tabs button .icon { display: none; }
 }
+@media (max-width: 380px) {
+  .tabs { gap: 2px; padding: 3px; }
+  .tabs button { font-size: 12px; padding: 7px 4px; white-space: nowrap; }
+}
 
 /* Font options: the picker on the left, your two font tools stacked on the right, each on one line. */
 .font-grid {
@@ -781,10 +803,99 @@ details.more[open] > summary { margin-bottom: 6px; }
   gap: 10px 20px;
   align-items: start;
 }
-.font-grid > .ctl:first-child { grid-row: span 2; }
 .font-grid .ctl-hint { max-width: none; }
 .font-grid .row { gap: 6px; }
 @media (max-width: 600px) {
   .font-grid { grid-template-columns: minmax(0, 1fr); }
-  .font-grid > .ctl:first-child { grid-row: auto; }
 }
+
+/* Messages: one toast at the bottom of the screen, in view wherever the button was. */
+.toast-region { position: fixed; left: 0; right: 0; bottom: calc(16px + env(safe-area-inset-bottom, 0px)); z-index: 60; display: flex; justify-content: center; padding: 0 12px; pointer-events: none; }
+.toast {
+  pointer-events: auto;
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  max-width: min(640px, 100%);
+  padding: 10px 10px 10px 14px;
+  border: 1px solid var(--line);
+  border-left: 4px solid var(--accent);
+  border-radius: 10px;
+  background: var(--surface);
+  color: var(--text);
+  font-size: 14px;
+  box-shadow: 0 8px 28px rgba(16, 24, 40, 0.18);
+  animation: toast-in 0.18s ease-out;
+}
+.toast[data-tone="success"] { border-left-color: #1d7a46; }
+.toast[data-tone="error"] { border-left-color: var(--danger); }
+.toast[data-tone="error"] > span::before { content: "⚠ "; color: var(--danger); }
+.toast-x { flex: none; align-self: flex-start; width: 28px; height: 28px; border: 0; border-radius: 6px; background: none; color: var(--muted); font: inherit; cursor: pointer; }
+.toast-x:hover { background: var(--field); color: var(--text); }
+@keyframes toast-in { from { opacity: 0; transform: translateY(8px); } }
+@media (prefers-reduced-motion: reduce) { .toast { animation: none; } }
+.status[data-tone="error"] { color: var(--danger); }
+
+/* Drop-down menus (Manage fonts). */
+.menu { position: relative; display: inline-block; }
+.menu-list {
+  position: absolute;
+  top: calc(100% + 4px);
+  right: 0;
+  z-index: 30;
+  display: grid;
+  min-width: 240px;
+  max-width: min(320px, 90vw);
+  padding: 4px;
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  background: var(--surface);
+  box-shadow: 0 10px 30px rgba(16, 24, 40, 0.18);
+}
+.menu-item { display: block; width: 100%; padding: 7px 10px; border: 0; border-radius: 6px; background: none; color: var(--text); font: inherit; font-size: 14px; text-align: left; cursor: pointer; }
+.menu-item:hover:not(:disabled), .menu-item:focus-visible { background: var(--accent-soft); outline: none; }
+.menu-item[data-danger] { color: var(--danger); }
+.menu-item:disabled { opacity: 0.45; cursor: not-allowed; }
+.menu-label { display: block; padding: 8px 10px 2px; color: var(--muted); font-size: 12px; overflow-wrap: anywhere; }
+.menu-label:not(:first-child) { margin-top: 4px; border-top: 1px solid var(--line); padding-top: 8px; }
+/* The options panel must not cut the menu off. */
+.layout > .panel:has(.menu-list) { overflow: visible; }
+
+/* Handwriting header: preset, shuffle and both downloads together. */
+.preset-btn { max-width: 18em; overflow: hidden; text-overflow: ellipsis; }
+.downloads { display: inline-flex; gap: 8px; }
+
+/* Phones: "Your text" or "Pages", one at a time. */
+.view-switch { display: none; }
+@media (max-width: 900px) {
+  .view-switch {
+    display: flex;
+    position: sticky;
+    top: 0;
+    z-index: 20;
+    background: var(--surface);
+    box-shadow: var(--shadow);
+  }
+  .view-switch button { flex: 1; padding: 9px 12px; font-size: 14px; font-weight: 500; }
+  .layout > [data-phone-off="true"] { display: none; }
+}
+@media (max-width: 600px) {
+  .preview-actions { width: 100%; }
+  .preview-actions > .btn { flex: 1 1 auto; }
+  .downloads { flex: 1 1 100%; }
+  .downloads .btn { flex: 1; }
+}
+
+/* PDFs from Merge, offered in the other tools. */
+.recent { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; }
+.recent .btn { max-width: 100%; overflow: hidden; text-overflow: ellipsis; }
+
+/* Focus rings drawn inside, so boxes with rounded, clipped edges don't cut them off. */
+.seg button:focus-visible, .choice:focus-visible, .menu-item:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }
+
+/* A step that can be used now but isn't the one in progress. */
+.step[data-state="open"] .step-mark { color: var(--text); }
+
+/* The font maker's message stays in view at the bottom of its window. */
+.maker-dialog > .status { position: sticky; bottom: 0; margin: 0; padding: 10px 16px; background: var(--surface); border-top: 1px solid var(--line); }
+.maker-dialog > .status:empty { display: none; }

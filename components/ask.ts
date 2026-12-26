@@ -42,7 +42,7 @@ function buttons(d: HTMLElement, choice: Choice, onOk: () => void, onCancel: () 
   cancel.addEventListener("click", onCancel);
   const ok = document.createElement("button");
   ok.type = "submit";
-  ok.className = choice.danger ? "btn danger" : "btn primary";
+  ok.className = choice.danger ? "btn danger-solid" : "btn primary";
   ok.textContent = choice.ok ?? "OK";
   ok.addEventListener("click", (e) => {
     e.preventDefault();

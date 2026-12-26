@@ -5,18 +5,21 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { safeFamily } from "@/lib/buildFont";
 import { toBackup, type SavedFont } from "@/lib/fontFile";
-import { clearLibrary, deleteFont, readLibrary } from "@/lib/fontLibrary";
+import { clearLibrary, deleteFont, dropExtra, getExtra, readLibrary } from "@/lib/fontLibrary";
+import type { Sheet } from "@/lib/glyphs";
 import { downloadBlob } from "@/lib/handwriting";
 import { NOTES_KEY, PREFS_KEY } from "@/lib/prefs";
 import Icon from "./Icon";
 
 /** What was cleared, so the app can drop its in-memory copy too. */
-export type Cleared = { notes?: boolean; prefs?: boolean; fonts?: boolean };
+export type Cleared = { notes?: boolean; prefs?: boolean; fonts?: boolean; cover?: boolean };
 
 type Snapshot = {
   notes: { raw: string; text: string; words: number; subject: string } | null;
   prefs: { raw: string; name: string; regNo: string; university: string; department: string; presetName: string } | null;
   fonts: SavedFont[];
+  cover: { bytes: number } | null; // the uploaded title page, kept with the fonts
+  draft: { name: string; letters: number; savedAt: number; bytes: number } | null; // an unfinished handwriting
   other: { key: string; raw: string }[]; // anything else this site left in storage, e.g. from an older version
 };
 
@@ -45,7 +48,21 @@ async function snapshot(): Promise<Snapshot> {
     const key = localStorage.key(i)!;
     if (!KNOWN.includes(key)) other.push({ key, raw: localStorage.getItem(key) ?? "" });
   }
+  const [cover, draft] = await Promise.all([
+    getExtra<{ image?: Blob }>("__cover__"),
+    getExtra<{ sheets?: Sheet[]; name?: string; savedAt?: number }>("__draft__"),
+  ]);
+  const sheets = draft?.sheets ?? [];
   return {
+    cover: cover?.image ? { bytes: cover.image.size } : null,
+    draft: sheets.some((sh) => sh.length)
+      ? {
+          name: str(draft?.name),
+          letters: sheets.reduce((n, sh) => n + sh.length, 0),
+          savedAt: draft?.savedAt ?? 0,
+          bytes: sheets.reduce((n, sh) => n + sh.reduce((m, g) => m + g.bits.byteLength, 0), 0),
+        }
+      : null,
     notes: notesRaw === null ? null : { raw: notesRaw, text, words: text.trim() ? text.trim().split(/\s+/).length : 0, subject: str((n?.title as Record<string, unknown> | undefined)?.subject) },
     prefs: prefsRaw === null ? null : { raw: prefsRaw, name: str(p?.name), regNo: str(p?.regNo), university: str(p?.university), department: str(p?.department), presetName: str(p?.presetName) },
     fonts: await readLibrary(),
@@ -130,7 +147,7 @@ export default function DataPanel({ onCleared }: { onCleared: (what: Cleared) =>
   }
 
   const clearAll = () =>
-    act("Everything is deleted. Write4U has nothing saved in this browser now.", { notes: true, prefs: true, fonts: true }, async () => {
+    act("Everything is deleted. Write4U has nothing saved in this browser now.", { notes: true, prefs: true, fonts: true, cover: true }, async () => {
       await clearLibrary();
       localStorage.clear(); // only this site's storage; other sites can't be reached from here
       sessionStorage.clear();
@@ -142,8 +159,10 @@ export default function DataPanel({ onCleared }: { onCleared: (what: Cleared) =>
     (snap.notes ? textBytes(snap.notes.raw) : 0) +
     (snap.prefs ? textBytes(snap.prefs.raw) : 0) +
     snap.fonts.reduce((n, f) => n + fontBytes(f), 0) +
+    (snap.cover?.bytes ?? 0) +
+    (snap.draft?.bytes ?? 0) +
     snap.other.reduce((n, o) => n + textBytes(o.key + o.raw), 0);
-  const items = (snap.notes ? 1 : 0) + (snap.prefs ? 1 : 0) + snap.fonts.length + snap.other.length;
+  const items = (snap.notes ? 1 : 0) + (snap.prefs ? 1 : 0) + snap.fonts.length + (snap.cover ? 1 : 0) + (snap.draft ? 1 : 0) + snap.other.length;
 
   return (
     <main className="data">
@@ -306,6 +325,47 @@ export default function DataPanel({ onCleared }: { onCleared: (what: Cleared) =>
             )}
           </article>
 
+          {(snap.cover || snap.draft) && (
+            <article className="data-item">
+              <header>
+                <h3>Title page and unfinished handwriting</h3>
+              </header>
+              <p className="muted">Kept with your fonts so they are still here next time.</p>
+              <ul className="data-fonts">
+                {snap.cover && (
+                  <li>
+                    <span className="data-font-name">
+                      <strong>Your uploaded title page</strong>
+                      <span className="muted">{size(snap.cover.bytes)}</span>
+                    </span>
+                    <ConfirmButton
+                      label="Delete"
+                      confirm="Delete your title page?"
+                      disabled={busy}
+                      onConfirm={() => act("Your title page is deleted.", { cover: true }, () => dropExtra("__cover__"))}
+                    />
+                  </li>
+                )}
+                {snap.draft && (
+                  <li>
+                    <span className="data-font-name">
+                      <strong>Unfinished handwriting{snap.draft.name ? ` “${snap.draft.name}”` : ""}</strong>
+                      <span className="muted">
+                        {snap.draft.letters} {snap.draft.letters === 1 ? "letter" : "letters"}{snap.draft.savedAt ? ` · ${new Date(snap.draft.savedAt).toLocaleDateString()}` : ""} · {size(snap.draft.bytes)}
+                      </span>
+                    </span>
+                    <ConfirmButton
+                      label="Delete"
+                      confirm="Delete the unfinished handwriting?"
+                      disabled={busy}
+                      onConfirm={() => act("The unfinished handwriting is deleted.", {}, () => dropExtra("__draft__"))}
+                    />
+                  </li>
+                )}
+              </ul>
+            </article>
+          )}
+
           {snap.other.length > 0 && (
             <article className="data-item">
               <header>
@@ -343,7 +403,6 @@ export default function DataPanel({ onCleared }: { onCleared: (what: Cleared) =>
         </div>
         <ul className="never">
           <li>PDFs and images you open in PDF tools</li>
-          <li>A title page you upload</li>
           <li>Photos of your writing used by “Match my writing” and “Create my handwriting”</li>
           <li>The handwritten page previews (files you download go to your own Downloads folder)</li>
         </ul>

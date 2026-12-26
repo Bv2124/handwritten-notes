@@ -42,9 +42,9 @@ In Options, choose **Create my handwriting**:
 3. Photograph or scan each page with all four black squares showing, and add the photos.
 4. Check the letters. Redraw, move or resize any that look wrong, then save.
 
-No printer? Choose **Draw on screen**. Saved fonts appear in the Font list. **Download font** gives an
-.otf you can install and use elsewhere; **Backup** gives a .write4u.json you can import on another
-device and keep editing. Everything happens in the browser. Clearing site data removes the fonts, so
+No printer? Choose **Draw on screen**. Saved fonts appear in the Font list. Under **Manage fonts**,
+**Download font file** gives an .otf you can install and use elsewhere; **Back up** gives a .write4u.json
+you can import (**Manage fonts › Import a font file or backup**) on another device and keep editing. Everything happens in the browser. Clearing site data removes the fonts, so
 keep a backup.
 
 ## Match my writing

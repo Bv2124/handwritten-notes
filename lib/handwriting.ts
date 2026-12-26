@@ -995,10 +995,11 @@ export async function renderPages(o: RenderOptions, control: RenderControl = {})
         return startLine();
       }
       case "heading":
-        ulFlow(tokens(b.runs, true), Math.round(px * 1.1), 0, !!o.underline);
+        // Headings are written like the body, as a hand writes "Aim :-": not bold, barely larger.
+        ulFlow(tokens(b.runs), Math.round(px * 1.04), 0, !!o.underline);
         return end();
       case "section":
-        ulFlow(tokens(b.runs), Math.round(px * 1.05), 0, !!o.underline);
+        ulFlow(tokens(b.runs), Math.round(px * 1.04), 0, !!o.underline);
         return end();
       case "paragraph":
         indent(px * 2.4);
