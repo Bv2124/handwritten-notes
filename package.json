@@ -3,20 +3,24 @@
   "version": "1.0.0",
   "private": true,
   "scripts": {
+    "predev": "node scripts/ocr-assets.mjs",
     "dev": "next dev",
+    "prebuild": "node scripts/ocr-assets.mjs",
     "build": "next build",
     "start": "next start",
     "typecheck": "tsc --noEmit",
-    "test": "node --no-warnings lib/parse.test.mjs && node --no-warnings lib/pageHand.test.mjs && node --no-warnings lib/format.test.mjs && node --no-warnings lib/leak.test.mjs && node --no-warnings lib/render.test.mjs && node --no-warnings lib/myfont.test.mjs && node --no-warnings lib/pairs.test.mjs"
+    "test": "node --no-warnings lib/parse.test.mjs && node --no-warnings lib/pageHand.test.mjs && node --no-warnings lib/format.test.mjs && node --no-warnings lib/leak.test.mjs && node --no-warnings lib/render.test.mjs && node --no-warnings lib/myfont.test.mjs && node --no-warnings lib/pairs.test.mjs && node --no-warnings lib/pdfTools.test.mjs && node --no-warnings lib/office.test.mjs && node --no-warnings lib/pdfCrypt.test.mjs && node --no-warnings lib/textDiff.test.mjs && node --no-warnings lib/pdfEdit.test.mjs && node --no-warnings lib/summarize.test.mjs && node --no-warnings lib/scanPhoto.test.mjs"
   },
   "dependencies": {
+    "html2canvas": "1.4.1",
     "jspdf": "4.2.1",
     "next": "16.4.6",
     "opentype.js": "1.3.4",
     "pdf-lib": "1.17.1",
     "pdfjs-dist": "5.4.394",
     "react": "19.3.0",
-    "react-dom": "19.3.0"
+    "react-dom": "19.3.0",
+    "tesseract.js": "7.0.0"
   },
   "devDependencies": {
     "@types/node": "22.20.5",

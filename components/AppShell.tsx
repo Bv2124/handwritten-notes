@@ -4,20 +4,19 @@ import { useEffect, useState } from "react";
 import { DEFAULT_PREFS, loadPrefs, savePrefs, type Prefs } from "@/lib/prefs";
 import HandwritingApp from "./HandwritingApp";
 import PdfTools from "./PdfTools";
-import SettingsPanel from "./SettingsPanel";
 import DataPanel, { type Cleared } from "./DataPanel";
+import AdRail from "./AdRail";
 import Icon from "./Icon";
 
 const SPLASH_GIF = "/gif/transparent/write4u-2-write-name-transparent.gif";
 const SPLASH_MS = 6000; // one full play of SPLASH_GIF
 const SPLASH_SEEN = "w4u-splash-seen"; // in sessionStorage
 
-type Tab = "write" | "pdf" | "settings" | "data";
+type Tab = "write" | "pdf" | "data";
 
 const TABS: { id: Tab; label: string; icon: Parameters<typeof Icon>[0]["name"]; sub: string }[] = [
   { id: "write", label: "Handwriting", icon: "pen", sub: "Type or paste on the left. Your handwriting appears on the right, ready to download." },
-  { id: "pdf", label: "PDF & Word", icon: "files", sub: "Merge, trim, convert and resize PDFs, and edit Word files, without leaving the page." },
-  { id: "settings", label: "Settings", icon: "settings", sub: "Your title page details and your one-click preset." },
+  { id: "pdf", label: "PDF & Word", icon: "files", sub: "Work with PDF, Word, Excel and PowerPoint files right here." },
   { id: "data", label: "Your data", icon: "lock", sub: "Everything is kept in this browser only. See what is saved and delete it." },
 ];
 
@@ -26,6 +25,13 @@ export default function AppShell() {
   const [prefs, setPrefs] = useState<Prefs>(DEFAULT_PREFS);
   // Bumped when saved text or fonts are deleted, so the Handwriting tab starts over from what is left.
   const [writeKey, setWriteKey] = useState(0);
+  // A link straight to a PDF tool (#pdf/merge), or Back/Forward onto one, shows the PDF tab.
+  useEffect(() => {
+    const follow = () => location.hash.startsWith("#pdf/") && setTab("pdf");
+    follow();
+    window.addEventListener("popstate", follow);
+    return () => window.removeEventListener("popstate", follow);
+  }, []);
   // Opening splash. The GIF is only attached after the page has mounted and its clock starts when it has
   // loaded, so it always plays from its first frame to its last (150 frames, 6 s) before fading out.
   const [splash, setSplash] = useState<"wait" | "play" | "fade" | "gone">("wait");
@@ -133,12 +139,11 @@ export default function AppShell() {
       <div id="panel-pdf" role="tabpanel" aria-labelledby="tab-pdf" hidden={tab !== "pdf"}>
         <PdfTools />
       </div>
-      <div id="panel-settings" role="tabpanel" aria-labelledby="tab-settings" hidden={tab !== "settings"}>
-        {tab === "settings" && <SettingsPanel prefs={prefs} set={updatePrefs} onManageData={() => setTab("data")} />}
-      </div>
       <div id="panel-data" role="tabpanel" aria-labelledby="tab-data" hidden={tab !== "data"}>
         {tab === "data" && <DataPanel onCleared={onCleared} />}
       </div>
+
+      <AdRail />
 
       <footer className="site-foot">
         <span>© {new Date().getFullYear()} Write4U · Built by</span>

@@ -1,10 +1,14 @@
 // PDF editing done entirely in the browser: files never leave the device.
-// pdf-lib edits page structure (merge, remove, resize); pdf.js draws pages (thumbnails, shrinking).
+// pdf-lib edits page structure (merge, split, reorder, stamp text); pdf.js draws pages (thumbnails, shrinking, images).
 
+import type { PDFFont, PDFPage, RGB } from "pdf-lib";
 import { openPdf } from "./pdfImport";
+import { groupLabel } from "./pageRanges";
+import { zipBlob, type ZipItem } from "./zip";
 
 // pdf-lib is large, so it is fetched when a tool is first run, not when the app opens.
-const pdfLib = async () => (await import("pdf-lib")).PDFDocument;
+const pdfLibAll = () => import("pdf-lib");
+const pdfLib = async () => (await pdfLibAll()).PDFDocument;
 
 // In points, the same values as pdf-lib's PageSizes.
 export const PAGE_SIZES = {
@@ -154,6 +158,206 @@ export async function pdfThumbnails(file: File, width = 160, cancelled: () => bo
     await doc.destroy();
   }
   return out;
+}
+
+/** The same PDF repacked (unused objects dropped, objects packed into compressed streams); pages untouched. */
+export async function tidyPdf(file: File): Promise<Blob> {
+  const src = await load(file);
+  const out = await (await pdfLib()).create();
+  for (const p of await out.copyPages(src, src.getPageIndices())) out.addPage(p);
+  const title = src.getTitle();
+  if (title) out.setTitle(title);
+  return toBlob(await out.save({ useObjectStreams: true }));
+}
+
+export async function pageCount(file: File): Promise<number> {
+  return (await load(file)).getPageCount();
+}
+
+/** What a tool hands back: one file, or a ZIP when it made several. */
+export type Made = { blob: Blob; name: string; count: number };
+
+const bytesOf = async (b: Blob) => new Uint8Array(await b.arrayBuffer());
+
+/** One PDF per group of pages (0-based). A single group comes back as a PDF, several as a ZIP. */
+export async function splitPdf(file: File, groups: number[][], base: string): Promise<Made> {
+  const src = await load(file);
+  const create = await pdfLib();
+  const entries: ZipItem[] = [];
+  for (const g of groups) {
+    const out = await create.create();
+    for (const p of await out.copyPages(src, g)) out.addPage(p);
+    entries.push({ name: `${base}-${g.length === 1 ? "page" : "pages"}-${groupLabel(g)}.pdf`, data: await out.save() });
+  }
+  if (entries.length === 1) return { blob: toBlob(entries[0].data), name: entries[0].name, count: 1 };
+  return { blob: zipBlob(entries), name: `${base}-split.zip`, count: entries.length };
+}
+
+/** Pages in a new order, each turned by a multiple of 90° (clockwise) on top of any turn it already had. */
+export async function organizePages(file: File, pages: { index: number; turn: number }[]): Promise<Blob> {
+  const { degrees } = await pdfLibAll();
+  const src = await load(file);
+  const out = await (await pdfLib()).create();
+  const copied = await out.copyPages(src, pages.map((p) => p.index));
+  copied.forEach((p, i) => {
+    p.setRotation(degrees((((p.getRotation().angle + pages[i].turn) % 360) + 360) % 360));
+    out.addPage(p);
+  });
+  return toBlob(await out.save());
+}
+
+/** Every page drawn as a PNG or JPEG at `dpi`. One page comes back as an image, several as a ZIP. */
+export async function pdfToImages(
+  file: File,
+  format: "png" | "jpeg",
+  dpi: number,
+  base: string,
+  onPage?: (done: number, total: number) => void
+): Promise<Made> {
+  const doc = await openPdf(await file.arrayBuffer());
+  const ext = format === "png" ? "png" : "jpg";
+  const entries: ZipItem[] = [];
+  let single: Blob | null = null;
+  try {
+    const width = String(doc.numPages).length;
+    for (let i = 1; i <= doc.numPages; i++) {
+      const page = await doc.getPage(i);
+      const vp = page.getViewport({ scale: dpi / 72 });
+      const c = document.createElement("canvas");
+      c.width = Math.round(vp.width);
+      c.height = Math.round(vp.height);
+      const g = c.getContext("2d")!;
+      g.fillStyle = "#fff";
+      g.fillRect(0, 0, c.width, c.height);
+      await page.render({ canvas: c, canvasContext: g, viewport: vp }).promise;
+      const blob = await canvasBlob(c, `image/${format}`, 0.9);
+      c.width = c.height = 0;
+      page.cleanup();
+      if (doc.numPages === 1) single = blob;
+      else entries.push({ name: `${base}-page-${String(i).padStart(width, "0")}.${ext}`, data: await bytesOf(blob) });
+      onPage?.(i, doc.numPages);
+    }
+  } finally {
+    await doc.destroy();
+  }
+  if (single) return { blob: single, name: `${base}.${ext}`, count: 1 };
+  return { blob: zipBlob(entries), name: `${base}-images.zip`, count: entries.length };
+}
+
+/**
+ * Where to draw on a page, given in the page as it is seen (origin bottom-left of what is shown, after its
+ * crop and /Rotate), turned into the page's own coordinates and the extra text rotation that keeps text upright.
+ */
+function viewOf(page: PDFPage) {
+  const box = page.getCropBox();
+  const r = (((page.getRotation().angle % 360) + 360) % 360) as 0 | 90 | 180 | 270;
+  const sideways = r === 90 || r === 270;
+  const width = sideways ? box.height : box.width;
+  const height = sideways ? box.width : box.height;
+  const toPage = (vx: number, vy: number) => {
+    const [x, y] =
+      r === 90 ? [box.width - vy, vx] : r === 180 ? [box.width - vx, box.height - vy] : r === 270 ? [vy, box.height - vx] : [vx, vy];
+    return { x: box.x + x, y: box.y + y };
+  };
+  return { width, height, turn: r, toPage };
+}
+
+/** Text drawn on a page as seen: starting at (vx, vy), at `angle` degrees anticlockwise from horizontal. */
+function drawSeen(
+  lib: typeof import("pdf-lib"),
+  page: PDFPage,
+  text: string,
+  vx: number,
+  vy: number,
+  opts: { font: PDFFont; size: number; color: RGB; angle?: number; opacity?: number }
+) {
+  const v = viewOf(page);
+  const at = v.toPage(vx, vy);
+  const { angle = 0, ...rest } = opts;
+  page.drawText(text, { ...rest, x: at.x, y: at.y, rotate: lib.degrees(angle + v.turn) });
+}
+
+/** Characters the built-in PDF fonts can't draw, so the tool can say which ones instead of failing. */
+function undrawable(font: PDFFont, text: string): string[] {
+  const bad = new Set<string>();
+  for (const ch of text) {
+    try {
+      font.encodeText(ch);
+    } catch {
+      bad.add(ch);
+    }
+  }
+  return [...bad];
+}
+
+export type NumberPosition = "bottom-center" | "bottom-right" | "bottom-left" | "top-center" | "top-right" | "top-left";
+export type NumberStyle = "n" | "page-n" | "n-of" | "page-n-of";
+
+export function numberText(style: NumberStyle, n: number, total: number) {
+  return style === "n" ? `${n}` : style === "page-n" ? `Page ${n}` : style === "n-of" ? `${n} of ${total}` : `Page ${n} of ${total}`;
+}
+
+/** Writes page numbers on every page (or every page but the first), counting from `start`. */
+export async function addPageNumbers(
+  file: File,
+  opts: { position: NumberPosition; style: NumberStyle; start: number; size: number; skipFirst: boolean }
+): Promise<Blob> {
+  const lib = await pdfLibAll();
+  const doc = await load(file);
+  const font = await doc.embedFont(lib.StandardFonts.Helvetica);
+  const pages = doc.getPages();
+  const numbered = opts.skipFirst ? pages.length - 1 : pages.length;
+  const last = opts.start + numbered - 1;
+  pages.forEach((page, i) => {
+    if (opts.skipFirst && i === 0) return;
+    const n = opts.start + i - (opts.skipFirst ? 1 : 0);
+    const text = numberText(opts.style, n, last);
+    const v = viewOf(page);
+    const margin = Math.max(18, Math.min(v.width, v.height) * 0.05);
+    const w = font.widthOfTextAtSize(text, opts.size);
+    const [vert, horiz] = opts.position.split("-");
+    const x = horiz === "left" ? margin : horiz === "right" ? v.width - margin - w : (v.width - w) / 2;
+    const y = vert === "top" ? v.height - margin - font.heightAtSize(opts.size, { descender: false }) : margin;
+    drawSeen(lib, page, text, x, y, { font, size: opts.size, color: lib.rgb(0.2, 0.2, 0.2) });
+  });
+  return toBlob(await doc.save());
+}
+
+export const WATERMARK_COLORS = {
+  grey: [0.5, 0.5, 0.5],
+  red: [0.8, 0.1, 0.1],
+  blue: [0.1, 0.3, 0.8],
+} as const;
+
+/**
+ * Stamps text across the middle of every page, corner to corner. `scale` is how much of the diagonal the
+ * text spans, so it looks the same on every paper size. Returns the characters it can't draw instead, if any.
+ */
+export async function addWatermark(
+  file: File,
+  opts: { text: string; scale: number; opacity: number; color: keyof typeof WATERMARK_COLORS; diagonal: boolean }
+): Promise<Blob | { cannotDraw: string[] }> {
+  const lib = await pdfLibAll();
+  const doc = await load(file);
+  const font = await doc.embedFont(lib.StandardFonts.HelveticaBold);
+  const bad = undrawable(font, opts.text);
+  if (bad.length) return { cannotDraw: bad };
+  const [r, g, b] = WATERMARK_COLORS[opts.color];
+  const color = lib.rgb(r, g, b);
+  for (const page of doc.getPages()) {
+    const v = viewOf(page);
+    const angle = opts.diagonal ? (Math.atan2(v.height, v.width) * 180) / Math.PI : 0;
+    const span = opts.diagonal ? Math.hypot(v.width, v.height) : v.width;
+    const size = Math.min((span * opts.scale) / font.widthOfTextAtSize(opts.text, 1), v.height * 0.4);
+    const w = font.widthOfTextAtSize(opts.text, size);
+    const h = font.heightAtSize(size, { descender: false });
+    // Start so the text's middle lands on the page's middle: back half the width along the text, down half the height across it.
+    const a = (angle * Math.PI) / 180;
+    const x = v.width / 2 - (w / 2) * Math.cos(a) + (h / 2) * Math.sin(a);
+    const y = v.height / 2 - (w / 2) * Math.sin(a) - (h / 2) * Math.cos(a);
+    drawSeen(lib, page, opts.text, x, y, { font, size, angle, color, opacity: opts.opacity });
+  }
+  return toBlob(await doc.save());
 }
 
 function canvasBlob(c: HTMLCanvasElement, type: string, quality?: number) {

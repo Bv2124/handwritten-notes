@@ -2,6 +2,8 @@
 // and in it only the paragraphs whose text was changed; every other file in the zip is copied byte for byte,
 // so pictures, styles, headers and footers stay exactly as they were. Runs in the browser only.
 
+import { crc32 } from "./zip";
+
 import { readZip, type ZipEntry } from "./docxImport";
 
 const W = "http://schemas.openxmlformats.org/wordprocessingml/2006/main";
@@ -139,20 +141,7 @@ async function deflate(data: Uint8Array): Promise<Uint8Array> {
   return new Uint8Array(await new Response(stream).arrayBuffer());
 }
 
-let crcTable: Uint32Array | undefined;
-export function crc32(data: Uint8Array): number {
-  if (!crcTable) {
-    crcTable = new Uint32Array(256);
-    for (let n = 0; n < 256; n++) {
-      let c = n;
-      for (let k = 0; k < 8; k++) c = c & 1 ? 0xedb88320 ^ (c >>> 1) : c >>> 1;
-      crcTable[n] = c >>> 0;
-    }
-  }
-  let crc = 0xffffffff;
-  for (let i = 0; i < data.length; i++) crc = crcTable[(crc ^ data[i]) & 0xff] ^ (crc >>> 8);
-  return (crc ^ 0xffffffff) >>> 0;
-}
+export { crc32 };
 
 /** A zip of these files. Sizes go in the headers, so the "data descriptor" flag is cleared. */
 export function writeZip(files: ZipFile[]): Blob {

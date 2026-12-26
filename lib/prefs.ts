@@ -1,4 +1,4 @@
-// User settings from the Settings tab, kept in this browser.
+// Title page details and the one-click preset, set on the Handwriting tab and kept in this browser.
 
 import type { Look, Paper } from "./handwriting";
 
@@ -64,7 +64,7 @@ export const DEFAULT_PREFS: Prefs = {
   preset: DEFAULT_PRESET,
 };
 
-/** Where the Settings tab is kept. */
+/** Where the title page details and preset are kept. */
 export const PREFS_KEY = "hw-prefs";
 /** Where the Handwriting tab keeps your text and page options. */
 export const NOTES_KEY = "hw-notes";

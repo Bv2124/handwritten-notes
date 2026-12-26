@@ -1,5 +1,6 @@
 import type { Metadata, Viewport } from "next";
 import { Figtree } from "next/font/google";
+import { ADS_ON, ADSENSE_CLIENT } from "@/lib/ads";
 import "./globals.css";
 
 const ui = Figtree({ subsets: ["latin"], weight: ["400", "500", "600"] });
@@ -26,6 +27,8 @@ export const metadata: Metadata = {
     images: [{ url: "/og-image.png", width: 1200, height: 630 }],
   },
   twitter: { card: "summary_large_image", images: ["/og-image.png"] },
+  // Lets AdSense confirm the site belongs to this publisher.
+  ...(ADS_ON ? { other: { "google-adsense-account": ADSENSE_CLIENT } } : {}),
 };
 
 export const viewport: Viewport = {
@@ -38,7 +41,14 @@ export const viewport: Viewport = {
 export default function RootLayout({ children }: { children: React.ReactNode }) {
   return (
     <html lang="en">
-      <body className={ui.className}>{children}</body>
+      <body className={ADS_ON ? `${ui.className} has-ads` : ui.className}>
+        {/* The AdSense loader, in the page itself so AdSense can find it when it checks the site. Also shows
+            Google's consent message to visitors who must be asked first, once that is turned on in AdSense. */}
+        {ADS_ON && (
+          <script async src={`https://pagead2.googlesyndication.com/pagead/js/adsbygoogle.js?client=${ADSENSE_CLIENT}`} crossOrigin="anonymous" />
+        )}
+        {children}
+      </body>
     </html>
   );
 }

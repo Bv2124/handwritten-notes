@@ -9,7 +9,9 @@ import { clearLibrary, deleteFont, dropExtra, getExtra, readLibrary } from "@/li
 import type { Sheet } from "@/lib/glyphs";
 import { downloadBlob } from "@/lib/handwriting";
 import { NOTES_KEY, PREFS_KEY } from "@/lib/prefs";
+import { SIGNATURE_KEY, WORKFLOWS_KEY } from "@/lib/pdfSaved";
 import Icon from "./Icon";
+import { ADS_ON } from "@/lib/ads";
 
 /** What was cleared, so the app can drop its in-memory copy too. */
 export type Cleared = { notes?: boolean; prefs?: boolean; fonts?: boolean; cover?: boolean };
@@ -20,10 +22,11 @@ type Snapshot = {
   fonts: SavedFont[];
   cover: { bytes: number } | null; // the uploaded title page, kept with the fonts
   draft: { name: string; letters: number; savedAt: number; bytes: number } | null; // an unfinished handwriting
+  pdf: { key: string; label: string; detail: string; raw: string }[]; // the saved signature and workflows from the PDF tools
   other: { key: string; raw: string }[]; // anything else this site left in storage, e.g. from an older version
 };
 
-const KNOWN = [NOTES_KEY, PREFS_KEY];
+const KNOWN = [NOTES_KEY, PREFS_KEY, SIGNATURE_KEY, WORKFLOWS_KEY];
 
 function readJson(raw: string | null): Record<string, unknown> | null {
   if (raw === null) return null;
@@ -48,6 +51,19 @@ async function snapshot(): Promise<Snapshot> {
     const key = localStorage.key(i)!;
     if (!KNOWN.includes(key)) other.push({ key, raw: localStorage.getItem(key) ?? "" });
   }
+  const pdf: Snapshot["pdf"] = [];
+  const sigRaw = localStorage.getItem(SIGNATURE_KEY);
+  if (sigRaw !== null) pdf.push({ key: SIGNATURE_KEY, label: "Your signature", detail: "Remembered by Sign PDF", raw: sigRaw });
+  const flowsRaw = localStorage.getItem(WORKFLOWS_KEY);
+  if (flowsRaw !== null) {
+    let names: string[] = [];
+    try {
+      const v = JSON.parse(flowsRaw);
+      if (Array.isArray(v)) names = v.map((w) => str(w?.name)).filter(Boolean);
+    } catch {}
+    const n = names.length;
+    pdf.push({ key: WORKFLOWS_KEY, label: n === 1 ? "1 saved workflow" : `${n} saved workflows`, detail: names.join(", ") || "From Create a workflow", raw: flowsRaw });
+  }
   const [cover, draft] = await Promise.all([
     getExtra<{ image?: Blob }>("__cover__"),
     getExtra<{ sheets?: Sheet[]; name?: string; savedAt?: number }>("__draft__"),
@@ -66,6 +82,7 @@ async function snapshot(): Promise<Snapshot> {
     notes: notesRaw === null ? null : { raw: notesRaw, text, words: text.trim() ? text.trim().split(/\s+/).length : 0, subject: str((n?.title as Record<string, unknown> | undefined)?.subject) },
     prefs: prefsRaw === null ? null : { raw: prefsRaw, name: str(p?.name), regNo: str(p?.regNo), university: str(p?.university), department: str(p?.department), presetName: str(p?.presetName) },
     fonts: await readLibrary(),
+    pdf,
     other,
   };
 }
@@ -161,8 +178,10 @@ export default function DataPanel({ onCleared }: { onCleared: (what: Cleared) =>
     snap.fonts.reduce((n, f) => n + fontBytes(f), 0) +
     (snap.cover?.bytes ?? 0) +
     (snap.draft?.bytes ?? 0) +
+    snap.pdf.reduce((n, o) => n + textBytes(o.key + o.raw), 0) +
     snap.other.reduce((n, o) => n + textBytes(o.key + o.raw), 0);
-  const items = (snap.notes ? 1 : 0) + (snap.prefs ? 1 : 0) + snap.fonts.length + (snap.cover ? 1 : 0) + (snap.draft ? 1 : 0) + snap.other.length;
+  const items =
+    (snap.notes ? 1 : 0) + (snap.prefs ? 1 : 0) + snap.fonts.length + (snap.cover ? 1 : 0) + (snap.draft ? 1 : 0) + snap.pdf.length + snap.other.length;
 
   return (
     <main className="data">
@@ -174,7 +193,10 @@ export default function DataPanel({ onCleared }: { onCleared: (what: Cleared) =>
           <h2>Your work stays on this device</h2>
           <p>
             Write4U has no accounts and no server copy of your work. Your text, your details and your handwriting fonts are kept in this
-            browser’s own storage, on this device. The app is also blocked from sending data to any other website.
+            browser’s own storage, on this device.{" "}
+            {ADS_ON
+              ? "None of it is ever sent to another website, including the ad service below."
+              : "The app is also blocked from sending data to any other website."}
           </p>
           <ul className="trust-points">
             <li>Only this browser on this device can read it. Other browsers, devices and websites can’t.</li>
@@ -183,6 +205,38 @@ export default function DataPanel({ onCleared }: { onCleared: (what: Cleared) =>
           </ul>
         </div>
       </section>
+
+      {ADS_ON && (
+        <section className="panel ads-note">
+          <div className="panel-head">
+            <h2>Ads</h2>
+          </div>
+          <div className="pad-block">
+            <p>
+              Write4U is free because of the ad shown beside the page on wide screens. The ad comes from Google AdSense, which is the only
+              other website the page loads.
+            </p>
+            <ul className="trust-points">
+              <li>
+                Third-party vendors, including Google, use cookies to serve ads based on your earlier visits to this and other websites.
+                Google’s advertising cookies let it and its partners show you ads based on those visits.
+              </li>
+              <li>
+                You can turn off personalised ads in{" "}
+                <a href="https://adssettings.google.com" target="_blank" rel="noopener noreferrer">
+                  Google’s Ads Settings
+                </a>
+                , and read{" "}
+                <a href="https://policies.google.com/technologies/partner-sites" target="_blank" rel="noopener noreferrer">
+                  how Google uses data from sites that use its services
+                </a>
+                .
+              </li>
+              <li>Those cookies belong to Google. Deleting your Write4U data here doesn’t remove them; your browser’s cookie settings do.</li>
+            </ul>
+          </div>
+        </section>
+      )}
 
       <section className="panel">
         <div className="panel-head">
@@ -249,7 +303,7 @@ export default function DataPanel({ onCleared }: { onCleared: (what: Cleared) =>
             </header>
             {snap.prefs ? (
               <>
-                <p className="muted">From the Settings tab, for the title page and your one-click preset.</p>
+                <p className="muted">From the Handwriting tab: your title page details and your one-click preset.</p>
                 <dl className="data-facts">
                   {(
                     [
@@ -278,7 +332,7 @@ export default function DataPanel({ onCleared }: { onCleared: (what: Cleared) =>
                 </div>
               </>
             ) : (
-              <Empty>Nothing saved. Your details are saved once you edit them in Settings.</Empty>
+              <Empty>Nothing saved. Your details are saved once you fill in the title page or save a preset on the Handwriting tab.</Empty>
             )}
           </article>
 
@@ -362,6 +416,33 @@ export default function DataPanel({ onCleared }: { onCleared: (what: Cleared) =>
                     />
                   </li>
                 )}
+              </ul>
+            </article>
+          )}
+
+          {snap.pdf.length > 0 && (
+            <article className="data-item">
+              <header>
+                <h3>PDF tools</h3>
+              </header>
+              <p className="muted">Kept only because you asked: a signature you chose to remember, and workflows you saved.</p>
+              <ul className="data-fonts">
+                {snap.pdf.map((o) => (
+                  <li key={o.key}>
+                    <span className="data-font-name">
+                      <strong>{o.label}</strong>
+                      <span className="muted">
+                        {o.detail} · {size(textBytes(o.key + o.raw))}
+                      </span>
+                    </span>
+                    <ConfirmButton
+                      label="Delete"
+                      confirm={`Delete ${o.key === SIGNATURE_KEY ? "your saved signature" : "your saved workflows"}?`}
+                      disabled={busy}
+                      onConfirm={() => act(o.key === SIGNATURE_KEY ? "Your saved signature is deleted." : "Your saved workflows are deleted.", {}, () => localStorage.removeItem(o.key))}
+                    />
+                  </li>
+                ))}
               </ul>
             </article>
           )}

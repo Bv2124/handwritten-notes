@@ -200,10 +200,7 @@ export default function MyFonts({
   return (
     <div className="ctl">
       Your handwriting
-      <span className="ctl-hint">
-        Make a font from your own letters (about 15 minutes), or copy your size, ink, spacing and slant from pages you already wrote
-        (about 1 minute).
-      </span>
+      <span className="ctl-hint">Make a font from your letters (~15 min), or copy your style from pages you wrote (~1 min).</span>
       <div className="row">
         <button type="button" className="btn small primary" disabled={busy} onClick={() => setDialog("new")}>
           Create my handwriting

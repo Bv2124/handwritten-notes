@@ -20,6 +20,11 @@ npm run build
 npm start
 ```
 
+The first `dev` or `build` runs `scripts/ocr-assets.mjs`, which puts the OCR reader's files in `public/ocr`
+(not committed). The reader comes from `node_modules`; the language data for the seven OCR languages (about 20 MB)
+is downloaded once from the tesseract.js data packages. After that the app serves them itself, so OCR never
+contacts another site.
+
 ## Features
 
 - 12 handwriting fonts, plus your own: make one from your handwriting, or import a font file (.ttf, .otf, .woff, .woff2)

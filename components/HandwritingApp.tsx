@@ -21,7 +21,7 @@ import {
 import { SAMPLES, SAMPLE_TEXT, isSample } from "@/lib/samples";
 import { pdfFirstPage, pdfToText } from "@/lib/pdfImport";
 import { DOC_ACCEPT, docxToText } from "@/lib/docxImport";
-import { NOTES_KEY, PAPERS, type Identity, type Prefs, type Style } from "@/lib/prefs";
+import { DEFAULT_PRESET, NOTES_KEY, PAPERS, type Identity, type Prefs, type Style } from "@/lib/prefs";
 import { TOOLS, type Edit } from "@/lib/format";
 import MatchStyle from "./MatchStyle";
 import MyFonts from "./MyFonts";
@@ -467,7 +467,22 @@ export default function HandwritingApp({ prefs, setPrefs, onManageData }: { pref
     }
   }
 
-  /** Applies the preset from Settings. The settings it replaced can be put back from the message. */
+  /** Saves the current size, line gap, messiness, paper, look, ink and extras as the preset. The old preset can be put back from the message. */
+  function savePreset() {
+    const old = { presetName: prefs.presetName, preset: prefs.preset };
+    const cur = settingsRef.current;
+    const preset = Object.fromEntries((Object.keys(DEFAULT_PRESET) as (keyof Style)[]).map((k) => [k, cur[k]])) as Style;
+    setPrefs({ ...prefsRef.current, presetName: "My preset", preset });
+    setStatus("Saved as your preset: size, line gap, messiness, paper, look, ink and extras. “Apply” brings them back.", "success", {
+      label: "Undo",
+      run: () => {
+        setPrefs({ ...prefsRef.current, ...old });
+        setStatus("Your previous preset is back.");
+      },
+    });
+  }
+
+  /** Applies the saved preset. The settings it replaced can be put back from the message. */
   function applyPreset() {
     const before = settingsRef.current;
     const keys = Object.keys(prefs.preset) as (keyof Style)[];
@@ -641,9 +656,12 @@ export default function HandwritingApp({ prefs, setPrefs, onManageData }: { pref
               <button
                 className="btn preset-btn"
                 onClick={applyPreset}
-                title={`Applies your preset “${prefs.presetName || "Preset"}”: size, line gap, messiness, paper, look, ink and extras. Edit it in Settings.`}
+                title={`Applies your preset “${prefs.presetName || "Preset"}”: size, line gap, messiness, paper, look, ink and extras.`}
               >
                 Apply {prefs.presetName ? `“${prefs.presetName}”` : "preset"}
+              </button>
+              <button className="btn" onClick={savePreset} title="Keeps the current size, line gap, messiness, paper, look, ink and extras as your one-click preset">
+                Save as preset
               </button>
               <button className="btn" onClick={() => update({ seed: Math.floor(Math.random() * 1e9) })} title="Redraws every letter a little differently">
                 Shuffle strokes
@@ -662,7 +680,7 @@ export default function HandwritingApp({ prefs, setPrefs, onManageData }: { pref
           <details className="options" open={optionsOpen} onToggle={(e) => setOptionsOpen(e.currentTarget.open)}>
             <summary>Options</summary>
             <div className="opt-groups">
-              <OptGroup title="Font" wide>
+              <OptGroup id="write:font" title="Font" defaultOpen summary={font.label}>
                 <div className="font-grid">
                   <label className="ctl">
                     Font
@@ -768,7 +786,11 @@ export default function HandwritingApp({ prefs, setPrefs, onManageData }: { pref
 
               <StyleControls v={s} set={update} />
 
-              <OptGroup title="Title page" wide>
+              <OptGroup
+                id="write:title"
+                title="Title page"
+                summary={!s.titlePage ? "Off" : s.ownTitle ? (cover ? "Your own · uploaded" : "Your own · not uploaded yet") : s.typedTitle ? "Printed" : "Handwritten"}
+              >
                 <div className="row top">
                   <label className="chip">
                     <input type="checkbox" checked={s.titlePage} onChange={(e) => update({ titlePage: e.target.checked })} />
@@ -813,7 +835,6 @@ export default function HandwritingApp({ prefs, setPrefs, onManageData }: { pref
 
                 {s.titlePage && !s.ownTitle && (
                   <div className="title-grid">
-                    {/* Your details live in Settings too; they are here so the whole title page is filled in one place. */}
                     {whoField("Your name", "name")}
                     {whoField("Register / roll number", "regNo")}
                     {whoField("University or college", "university")}
