@@ -6,6 +6,7 @@ import HandwritingApp from "./HandwritingApp";
 import PdfTools from "./PdfTools";
 import DataPanel, { type Cleared } from "./DataPanel";
 import AdRail from "./AdRail";
+import { ADS_ON } from "@/lib/ads";
 import Icon from "./Icon";
 
 const SPLASH_GIF = "/gif/transparent/write4u-2-write-name-transparent.gif";
@@ -19,6 +20,16 @@ const TABS: { id: Tab; label: string; icon: Parameters<typeof Icon>[0]["name"]; 
   { id: "pdf", label: "PDF & Word", icon: "files", sub: "Work with PDF, Word, Excel and PowerPoint files right here." },
   { id: "data", label: "Your data", icon: "lock", sub: "Everything is kept in this browser only. See what is saved and delete it." },
 ];
+
+type ConsentWindow = Window & { googlefc?: { callbackQueue?: unknown[]; showRevocationMessage?: () => void } };
+
+/** Opens Google's consent message again, so visitors in the EEA, UK and Switzerland can change or withdraw consent. */
+function showConsent() {
+  const w = window as ConsentWindow;
+  w.googlefc = w.googlefc || {};
+  w.googlefc.callbackQueue = w.googlefc.callbackQueue || [];
+  w.googlefc.callbackQueue.push(() => w.googlefc?.showRevocationMessage?.());
+}
 
 export default function AppShell() {
   const [tab, setTab] = useState<Tab>("write");
@@ -150,6 +161,16 @@ export default function AppShell() {
         <a className="maker" href="https://bv2124.vercel.app/" target="_blank" rel="noopener noreferrer" aria-label="Bv2124, opens in a new tab">
           Bv2124
         </a>
+        <span aria-hidden>·</span>
+        <a href="/privacy">Privacy policy</a>
+        {ADS_ON && (
+          <>
+            <span aria-hidden>·</span>
+            <button type="button" className="foot-link" onClick={showConsent}>
+              Privacy and cookie settings
+            </button>
+          </>
+        )}
       </footer>
     </>
   );

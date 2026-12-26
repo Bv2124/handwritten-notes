@@ -580,6 +580,18 @@ body {
   color: var(--muted);
   font-size: 13px;
 }
+.site-foot > a:not(.maker), .foot-link { color: var(--muted); }
+.foot-link { padding: 0; border: 0; background: none; font: inherit; cursor: pointer; text-decoration: underline; }
+.foot-link:hover, .site-foot > a:not(.maker):hover { color: var(--accent); }
+
+/* Privacy policy page */
+.legal { max-width: 760px; margin: 0 auto; padding: 24px var(--gutter) 48px; }
+.legal h1 { margin: 8px 0 4px; font-size: 28px; }
+.legal h2 { margin: 28px 0 8px; font-size: 18px; }
+.legal p, .legal li { line-height: 1.6; }
+.legal ul { padding-left: 20px; display: grid; gap: 6px; }
+.legal a { color: var(--accent); }
+
 .maker {
   display: inline-flex;
   align-items: center;
