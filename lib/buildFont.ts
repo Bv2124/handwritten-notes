@@ -1,11 +1,13 @@
 // Builds an OpenType (.otf) font from captured letters.
 
 import opentype from "opentype.js";
-import { BASELINE, CAP_H, GLYPH_H, GLYPH_W, fillGaps, inkBounds, type Glyph, type Sheet } from "./glyphs.ts";
+import { BASELINE, CAP_H, GLYPH_H, GLYPH_W, fillGaps, inkBounds, isPair, pairCode, type Glyph, type Sheet } from "./glyphs.ts";
 import { trace, type Point } from "./trace.ts";
 
 const UNITS = 700 / CAP_H; // font units per picture pixel: a capital is 700 of 1000
-const BEARING = 35; // blank space each side of a letter
+// Blank space each side of a letter. Small, because a print hand that joins up writes its letters almost
+// touching; measured on the owner's pages, the gap between letters is under a twentieth of their height.
+const BEARING = 12;
 const SPACE = 300;
 
 /** Look-alikes that typed or pasted text often contains, drawn with the plain character. */
@@ -58,10 +60,12 @@ export function buildFont(sheet: Sheet, family: string): ArrayBuffer {
     new opentype.Glyph({ name: "space", unicode: 32, advanceWidth: SPACE, path: new opentype.Path() }),
   ];
   glyphs[1].unicodes = [32, 0xa0];
-  for (const g of [...sheet].sort((a, b) => a.ch.charCodeAt(0) - b.ch.charCodeAt(0))) {
+  const order = (g: Glyph) => (isPair(g.ch) ? pairCode(g.ch) : g.ch.charCodeAt(0));
+  for (const g of [...sheet].sort((a, b) => order(a) - order(b))) {
     const drawn = glyphPath(g);
     if (!drawn) continue;
-    const code = g.ch.charCodeAt(0);
+    // A joined pair sits in the Private Use Area; the renderer swaps it in for its two letters.
+    const code = isPair(g.ch) ? pairCode(g.ch) : g.ch.charCodeAt(0);
     const glyph = new opentype.Glyph({
       name: `uni${code.toString(16).toUpperCase().padStart(4, "0")}`,
       unicode: code,

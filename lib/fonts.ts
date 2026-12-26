@@ -37,6 +37,8 @@ export type HandFont = {
   scale: number;
   /** More families of the same handwriting, picked per letter (personal fonts only). */
   variants?: string[];
+  /** Joined letter pairs this font draws as one shape (personal fonts made from a sheet with pairs). */
+  pairs?: string[];
 };
 
 export const HAND_FONTS: HandFont[] = [

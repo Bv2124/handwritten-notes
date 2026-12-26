@@ -2,8 +2,9 @@
 
 import { DEFAULT_PREFS, type Identity, type Prefs } from "@/lib/prefs";
 import StyleControls from "./StyleControls";
+import Icon from "./Icon";
 
-export default function SettingsPanel({ prefs, set }: { prefs: Prefs; set: (p: Prefs) => void }) {
+export default function SettingsPanel({ prefs, set, onManageData }: { prefs: Prefs; set: (p: Prefs) => void; onManageData: () => void }) {
   const field = (label: string, key: keyof Identity, hint?: string) => (
     <label className="ctl wide">
       {label}
@@ -42,12 +43,17 @@ export default function SettingsPanel({ prefs, set }: { prefs: Prefs; set: (p: P
             <input type="text" value={prefs.presetName} onChange={(e) => set({ ...prefs, presetName: e.target.value })} />
           </label>
         </div>
-        <div className="controls">
+        <div className="opt-groups">
           <StyleControls v={prefs.preset} set={(patch) => set({ ...prefs, preset: { ...prefs.preset, ...patch } })} />
         </div>
       </section>
 
-      <p className="muted privacy">Settings are saved in this browser.</p>
+      <p className="muted privacy">
+        <button type="button" className="local-note" onClick={onManageData}>
+          <Icon name="lock" />
+          Settings are saved only in this browser. See or delete them
+        </button>
+      </p>
     </main>
   );
 }

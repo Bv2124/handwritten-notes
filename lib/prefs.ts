@@ -64,7 +64,11 @@ export const DEFAULT_PREFS: Prefs = {
   preset: DEFAULT_PRESET,
 };
 
-const KEY = "hw-prefs";
+/** Where the Settings tab is kept. */
+export const PREFS_KEY = "hw-prefs";
+/** Where the Handwriting tab keeps your text and page options. */
+export const NOTES_KEY = "hw-notes";
+const KEY = PREFS_KEY;
 
 export function loadPrefs(): Prefs {
   try {

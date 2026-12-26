@@ -1,7 +1,9 @@
 // The personal fonts kept in this browser (IndexedDB), and their registration with the page.
 
 import type { HandFont } from "./fonts";
-import { MAX_VARIANTS, fromB64, type SavedFont } from "./fontFile";
+import { buildFonts } from "./buildFont";
+import { MAX_VARIANTS, fromB64, hasLetters, type SavedFont } from "./fontFile";
+import { PAIRS } from "./glyphs";
 
 const DB = "write4u";
 const STORE = "fonts";
@@ -16,6 +18,16 @@ function open(): Promise<IDBDatabase> {
     req.onsuccess = () => resolve(req.result);
     req.onerror = () => reject(req.error);
   });
+}
+
+/** False when there is no font database yet. Reading checks first, because opening one creates it. */
+async function exists(): Promise<boolean> {
+  if (typeof indexedDB.databases !== "function") return true; // can't tell; opening is harmless then
+  try {
+    return (await indexedDB.databases()).some((d) => d.name === DB);
+  } catch {
+    return true;
+  }
 }
 
 async function run<T>(mode: IDBTransactionMode, fn: (s: IDBObjectStore) => IDBRequest): Promise<T> {
@@ -43,6 +55,8 @@ export function toHandFont(f: SavedFont): HandFont {
     family: `"${family(f, 0)}"`,
     variants: f.files.slice(1).map((_, i) => `"${family(f, i + 1)}"`),
     scale: f.scale,
+    // Every file is built from the sheets with gaps filled, so a pair on any sheet is in every file.
+    pairs: hasLetters(f) ? PAIRS.filter((p) => f.sheets!.some((s) => s.some((g) => g.ch === p))) : undefined,
   };
 }
 
@@ -59,60 +73,197 @@ export async function register(f: SavedFont) {
   for (const face of faces) document.fonts.add(face);
 }
 
-/** Saves to this browser. Returns false if the browser refused (private mode, full disk). */
-export async function saveFont(f: SavedFont): Promise<boolean> {
+/**
+ * Saves to this browser: "saved", "failed" if the browser refused (private mode, full disk), or "newer"
+ * if this browser already holds a newer version of the font (changed in another tab), which is kept.
+ */
+export async function saveFont(f: SavedFont): Promise<"saved" | "failed" | "newer"> {
   try {
-    await run("readwrite", (s) => s.put(f));
+    const db = await open();
+    try {
+      const outcome = await new Promise<"saved" | "newer">((resolve, reject) => {
+        const tx = db.transaction(STORE, "readwrite");
+        const store = tx.objectStore(STORE);
+        let result: "saved" | "newer" = "saved";
+        // Read and write in one transaction, so another tab can't slip a version in between.
+        const req = store.get(f.id);
+        req.onsuccess = () => {
+          const held = req.result as SavedFont | undefined;
+          if (held && held.rev >= f.rev) result = "newer";
+          else store.put(f);
+        };
+        tx.oncomplete = () => resolve(result);
+        tx.onerror = tx.onabort = () => reject(tx.error);
+      });
+      if (outcome === "saved") keepStorage();
+      return outcome;
+    } finally {
+      db.close();
+    }
+  } catch {
+    return "failed";
+  }
+}
+
+let askedToKeep = false;
+/**
+ * Asks the browser not to clear this site's storage on its own (Safari otherwise clears it after 7 days
+ * without a visit, and any browser may when the disk is low). Asked once, after the first saved font,
+ * since some browsers show the user a question.
+ */
+function keepStorage() {
+  if (askedToKeep) return;
+  askedToKeep = true;
+  navigator.storage?.persist?.().catch(() => {});
+}
+
+/** Removes a font. */
+export async function deleteFont(id: string): Promise<void> {
+  await removeFont(id);
+}
+
+/** Removes a font. False if the browser refused, in which case it comes back on the next visit. */
+export async function removeFont(id: string): Promise<boolean> {
+  unregister(id);
+  try {
+    if (!(await exists())) return true;
+    await run("readwrite", (s) => s.delete(id));
     return true;
   } catch {
     return false;
   }
 }
 
-export async function deleteFont(id: string) {
-  unregister(id);
-  try {
-    await run("readwrite", (s) => s.delete(id));
-  } catch {
-    // nothing was stored
-  }
-}
-
-/** Moves the font the app used to keep in localStorage into the library. */
-async function migrate() {
+/**
+ * Moves the font the app used to keep in localStorage into the library. Returns it when it works but
+ * couldn't be stored, so it can still be used this visit; its old copy is then left where it was.
+ */
+async function migrate(): Promise<SavedFont | null> {
   const files: SavedFont["files"] = [];
   for (const key of LEGACY_KEYS) {
     const b = localStorage.getItem(key);
     if (!b) break;
     files.push({ ext: "ttf", data: fromB64(b).buffer });
   }
-  if (!files.length) return;
+  if (!files.length) return null;
   const font: SavedFont = { id: LEGACY_ID, name: "My handwriting", created: 0, rev: 0, scale: 1, files: files.slice(0, MAX_VARIANTS) };
+  // A copy that doesn't load as a font is left alone rather than moved somewhere it can't be seen.
+  await register(font);
   // The old copy is only removed once the new one is safely stored.
-  if (await saveFont(font)) for (const key of LEGACY_KEYS) localStorage.removeItem(key);
+  if ((await saveFont(font)) !== "failed") {
+    for (const key of LEGACY_KEYS) localStorage.removeItem(key);
+    return null;
+  }
+  return font;
 }
 
-/** All saved fonts, oldest first, registered and ready to draw with. */
-export async function loadLibrary(): Promise<SavedFont[]> {
+// Records that aren't fonts share the store under ids starting "__": an unfinished font and the uploaded
+// cover page. Keeping them here means "clear all" in Your data removes them with the fonts.
+const EXTRA = "__";
+const isFont = (r: { id: string }) => !r.id.startsWith(EXTRA);
+export type ExtraId = "__draft__" | "__cover__";
+
+/** Keeps a non-font record. False if the browser refused. */
+export async function putExtra<T extends object>(id: ExtraId, value: T): Promise<boolean> {
   try {
-    await migrate();
+    await run("readwrite", (s) => s.put({ ...value, id }));
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+export async function getExtra<T>(id: ExtraId): Promise<(T & { id: string }) | undefined> {
+  try {
+    if (!(await exists())) return undefined;
+    return await run<(T & { id: string }) | undefined>("readonly", (s) => s.get(id));
+  } catch {
+    return undefined;
+  }
+}
+
+export async function dropExtra(id: ExtraId) {
+  try {
+    if (await exists()) await run("readwrite", (s) => s.delete(id));
+  } catch {
+    // nothing kept
+  }
+}
+
+export type Library = {
+  fonts: SavedFont[]; // registered and ready to draw with, oldest first
+  failed: boolean; // the saved fonts couldn't be read at all this time; they may still be there
+  skipped: string[]; // names of saved fonts that couldn't be loaded and couldn't be rebuilt
+};
+
+/** All saved fonts, registered and ready to draw with. */
+export async function loadLibrary(): Promise<Library> {
+  let legacy: SavedFont | null = null;
+  try {
+    legacy = await migrate();
   } catch {
     // unreadable old copy; leave it where it is
   }
   let all: SavedFont[] = [];
   try {
-    all = await run<SavedFont[]>("readonly", (s) => s.getAll());
+    if (await exists()) all = (await run<SavedFont[]>("readonly", (s) => s.getAll())).filter(isFont);
+  } catch {
+    return { fonts: legacy ? [legacy] : [], failed: true, skipped: [] };
+  }
+  if (legacy && !all.some((f) => f.id === legacy.id)) all.push(legacy);
+  // All at once, so startup waits for the slowest font rather than the sum of them.
+  const loaded = await Promise.all(
+    all.map(async (f) => {
+      try {
+        await register(f);
+        return f;
+      } catch {
+        // A font made here can be rebuilt from its letters; anything else is skipped, not lost.
+        if (!hasLetters(f)) return null;
+        try {
+          const rebuilt = { ...f, files: buildFonts(f.sheets!, f.name).map((data) => ({ data, ext: "otf" })) };
+          await register(rebuilt);
+          return rebuilt;
+        } catch {
+          return null;
+        }
+      }
+    })
+  );
+  return {
+    fonts: loaded.filter((f): f is SavedFont => !!f).sort((a, b) => a.created - b.created),
+    failed: false,
+    skipped: all.filter((_, i) => !loaded[i]).map((f) => f.name),
+  };
+}
+
+/** The saved fonts as stored, without loading them into the page. For showing what is kept. */
+export async function readLibrary(): Promise<SavedFont[]> {
+  try {
+    if (!(await exists())) return [];
+    const all = (await run<SavedFont[]>("readonly", (s) => s.getAll())).filter(isFont);
+    return all.sort((a, b) => a.created - b.created);
   } catch {
     return [];
   }
-  const ready: SavedFont[] = [];
-  for (const f of all.sort((a, b) => a.created - b.created)) {
-    try {
-      await register(f);
-      ready.push(f);
-    } catch {
-      // damaged entry; skip it rather than lose the rest
-    }
+}
+
+/** Removes every saved font and the database that held them. */
+export async function clearLibrary() {
+  for (const f of await readLibrary()) unregister(f.id);
+  try {
+    await run("readwrite", (s) => s.clear());
+  } catch {
+    // nothing was stored
   }
-  return ready;
+  // Best effort: the store is already empty if another tab holds the database open.
+  await new Promise<void>((done) => {
+    try {
+      const req = indexedDB.deleteDatabase(DB);
+      req.onsuccess = req.onerror = req.onblocked = () => done();
+    } catch {
+      done();
+    }
+  });
+  for (const key of LEGACY_KEYS) localStorage.removeItem(key);
 }

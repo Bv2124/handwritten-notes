@@ -9,6 +9,7 @@
 import { parseText, type Block, type Run, type Sym } from "./parse.ts";
 import { pageHand, sway, wander, type PageHand } from "./pageHand.ts";
 import type { Identity } from "./prefs.ts";
+import { pairCode } from "./glyphs.ts";
 
 export const PAGE_W = 1240; // A4 at 150 dpi
 export const PAGE_H = 1754;
@@ -30,6 +31,7 @@ export interface RenderOptions {
   text: string;
   family: string; // CSS font-family value
   variants?: string[]; // more font-family values of the same handwriting, picked per letter
+  pairs?: string[]; // joined letter pairs the font draws as one shape, at pairCode()
   scale: number; // per-font size correction
   size: number; // 16-40
   gap: number; // line-height multiplier
@@ -510,6 +512,20 @@ export async function renderPages(o: RenderOptions, control: RenderControl = {})
   let bob = wander(r);
   let grow = wander(r);
   const fams = [o.family, ...(o.variants ?? [])];
+  const pairSet = new Set(o.pairs ?? []);
+  /** The word as drawn, left to right: a pair the hand joins becomes its one joined shape. */
+  const joinUp = (word: string): string[] => {
+    if (!pairSet.size) return word.split("");
+    const out: string[] = [];
+    for (let i = 0; i < word.length; i++) {
+      const two = word.slice(i, i + 2);
+      if (pairSet.has(two)) {
+        out.push(String.fromCharCode(pairCode(two)));
+        i++;
+      } else out.push(word[i]);
+    }
+    return out;
+  };
 
   try {
     await Promise.all(fams.map((f) => document.fonts.load(`${px}px ${f}`)));
@@ -629,10 +645,11 @@ export async function renderPages(o: RenderOptions, control: RenderControl = {})
     const heavy = r() < 0.2 * m; // some words are pressed harder
     let off = 0;
     let fi = 0;
-    for (let i = 0; i < word.length; i++) {
+    const units = joinUp(word);
+    for (let i = 0; i < units.length; i++) {
       // Uploaded variants: a doubled letter never gets the same drawing twice.
       const pick = Math.floor(r() * fams.length);
-      fi = word[i] === word[i - 1] && pick === fi ? (pick + 1) % fams.length : pick;
+      fi = units[i] === units[i - 1] && pick === fi ? (pick + 1) % fams.length : pick;
       ctx.font = `${p * hand.size}px ${fams[fi]}, cursive`;
       const cx = x + off * track * big + (r() - 0.5) * p * 0.02 * m;
       // Mostly slow drift shared with the neighbouring letters, plus a little shake of its own.
@@ -644,14 +661,14 @@ export async function renderPages(o: RenderOptions, control: RenderControl = {})
       const s = (1 + (grow() * 0.06 + (r() - 0.5) * 0.02) * m) * big;
       ctx.scale(s, s);
       ctx.globalAlpha = alpha;
-      ctx.fillText(word[i], 0, 0);
+      ctx.fillText(units[i], 0, 0);
       if (bold || heavy) {
         ctx.lineWidth = bold ? Math.max(1, p * 0.04) : p * 0.008;
-        ctx.strokeText(word[i], 0, 0);
+        ctx.strokeText(units[i], 0, 0);
       }
       ctx.restore();
       // Advance by the font this letter was drawn in; a single font keeps its kerning.
-      off = fams.length > 1 ? off + ctx.measureText(word[i]).width : ctx.measureText(word.slice(0, i + 1)).width;
+      off = fams.length > 1 ? off + ctx.measureText(units[i]).width : ctx.measureText(units.slice(0, i + 1).join("")).width;
     }
     return off * track * big;
   };
@@ -738,7 +755,7 @@ export async function renderPages(o: RenderOptions, control: RenderControl = {})
   const tokW = (tk: Exclude<Tok, { space: number }>, p: number) => {
     if (tk.sym) return markW(tk.sym, p);
     setFont(tk.v ? subSize(p) : p);
-    return ctx.measureText(tk.word).width;
+    return ctx.measureText(joinUp(tk.word).join("")).width;
   };
   const drawTok = (tk: Exclude<Tok, { space: number }>, p: number) => {
     if (tk.sym) return drawMark(tk.sym, p);
@@ -777,11 +794,12 @@ export async function renderPages(o: RenderOptions, control: RenderControl = {})
       const sw = spaceW(p) * pending * hand.space * loose;
       // Only break at spaces, so "k_1," or "**bold**," never splits from its neighbour.
       if (x > x0 && pending && x + sw + w > lineEnd) {
-        // The word doesn't fit. Often the hand writes it anyway, smaller, up to the edge.
+        // The word doesn't fit. Now and then the hand writes it anyway, a little smaller, up to the edge;
+        // a word squeezed much smaller is a giveaway, so most go to the next line.
         const q = (hardEnd - x - sw * 0.6) / w;
-        if (m && !tk.sym && !tk.v && q >= 0.72 && r() < 0.6) {
+        if (m && !tk.sym && !tk.v && q >= 0.9 && r() < 0.3) {
           x += sw * 0.6;
-          x += drawWord(tk.word, p * Math.min(1, q) * 0.92, tk.bold);
+          x += drawWord(tk.word, p * Math.min(1, q) * 0.97, tk.bold);
           pending = 0;
           continue;
         }
@@ -1214,7 +1232,11 @@ function inkImage(im: HTMLImageElement, w: number, h: number, ink: string, r: ()
 // Asks for a file name first (prefilled with `filename`); returns false if the user cancels.
 export function downloadBlob(blob: Blob, filename: string): boolean {
   const ext = filename.match(/\.\w+$/)?.[0] ?? "";
-  const typed = window.prompt("Save as", filename);
+  const asked = performance.now();
+  let typed = window.prompt("Save as", filename);
+  // A blocked prompt answers at once; nobody cancels that fast. Then the file is saved under its own
+  // name instead of not at all (every download used to do nothing in a browser told to block dialogs).
+  if (typed === null && performance.now() - asked < 40) typed = filename;
   if (typed === null) return false;
   let name = typed.trim() || filename;
   if (ext && !name.toLowerCase().endsWith(ext.toLowerCase())) name += ext;

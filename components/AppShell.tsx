@@ -5,22 +5,26 @@ import { DEFAULT_PREFS, loadPrefs, savePrefs, type Prefs } from "@/lib/prefs";
 import HandwritingApp from "./HandwritingApp";
 import PdfTools from "./PdfTools";
 import SettingsPanel from "./SettingsPanel";
+import DataPanel, { type Cleared } from "./DataPanel";
 import Icon from "./Icon";
 
 const SPLASH_GIF = "/gif/transparent/write4u-2-write-name-transparent.gif";
 const SPLASH_MS = 6000; // one full play of SPLASH_GIF
 
-type Tab = "write" | "pdf" | "settings";
+type Tab = "write" | "pdf" | "settings" | "data";
 
 const TABS: { id: Tab; label: string; icon: Parameters<typeof Icon>[0]["name"]; sub: string }[] = [
   { id: "write", label: "Handwriting", icon: "pen", sub: "Type or paste on the left. Your handwriting appears on the right, ready to download." },
-  { id: "pdf", label: "PDF tools", icon: "files", sub: "Merge, trim, convert and resize PDFs without leaving the page." },
+  { id: "pdf", label: "PDF tools", icon: "files", sub: "Merge, trim, convert and resize PDFs, and edit Word files, without leaving the page." },
   { id: "settings", label: "Settings", icon: "settings", sub: "Your title page details and your one-click preset." },
+  { id: "data", label: "Your data", icon: "lock", sub: "Everything is kept in this browser only. See what is saved and delete it." },
 ];
 
 export default function AppShell() {
   const [tab, setTab] = useState<Tab>("write");
   const [prefs, setPrefs] = useState<Prefs>(DEFAULT_PREFS);
+  // Bumped when saved text or fonts are deleted, so the Handwriting tab starts over from what is left.
+  const [writeKey, setWriteKey] = useState(0);
   // Opening splash. The GIF is only attached after the page has mounted and its clock starts when it has
   // loaded, so it always plays from its first frame to its last (150 frames, 6 s) before fading out.
   const [splash, setSplash] = useState<"wait" | "play" | "fade" | "gone">("wait");
@@ -43,6 +47,11 @@ export default function AppShell() {
   const updatePrefs = (p: Prefs) => {
     setPrefs(p);
     savePrefs(p);
+  };
+
+  const onCleared = (what: Cleared) => {
+    if (what.prefs) setPrefs(loadPrefs());
+    if (what.notes || what.fonts) setWriteKey((k) => k + 1);
   };
 
   return (
@@ -80,12 +89,13 @@ export default function AppShell() {
 
       {/* Kept mounted while hidden so the handwriting pages and PDF work survive a tab switch. */}
       <div hidden={tab !== "write"}>
-        <HandwritingApp prefs={prefs} />
+        <HandwritingApp key={writeKey} prefs={prefs} onManageData={() => (setTab("data"), window.scrollTo({ top: 0 }))} />
       </div>
       <div hidden={tab !== "pdf"}>
         <PdfTools />
       </div>
-      {tab === "settings" && <SettingsPanel prefs={prefs} set={updatePrefs} />}
+      {tab === "settings" && <SettingsPanel prefs={prefs} set={updatePrefs} onManageData={() => setTab("data")} />}
+      {tab === "data" && <DataPanel onCleared={onCleared} />}
 
       <footer className="site-foot">
         <span>

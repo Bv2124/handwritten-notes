@@ -89,10 +89,7 @@ Each page also gets its own "sitting" (`lib/pageHand.ts`): slightly different si
 spacing, ink strength and margins, drifting bigger, looser and messier on later pages.
 Tune the numbers in `pageHand()`, `drawWord()` and `startLine()`.
 
-## Use your own handwriting
+## Ship a font with the app
 
-1. Make a font from your handwriting (for example with Calligraphr) and download the .ttf.
-2. Click "Upload font file" and choose it. It appears as "My handwriting" in the font list.
-
-To ship your font with the app for everyone, put the file in `public/fonts/` and
+To use your own handwriting in the app, see "Your own handwriting" above. To ship a font with the app for everyone, put the file in `public/fonts/` and
 register it with `next/font/local` in `lib/fonts.ts`.
