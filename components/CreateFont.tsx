@@ -499,6 +499,8 @@ export default function CreateFont({
     const cols = Math.max(1, cells.filter((c) => c.offsetTop === cells[0].offsetTop).length);
     const step: Record<string, number> = { ArrowRight: 1, ArrowLeft: -1, ArrowDown: cols, ArrowUp: -cols, Home: -i, End: cells.length - 1 - i };
     if (!(e.key in step)) return;
+    // Letters in a single row (the sideways strip on phones): up and down have nowhere to go.
+    if (cols === cells.length && (e.key === "ArrowDown" || e.key === "ArrowUp")) return;
     e.preventDefault();
     const j = Math.min(cells.length - 1, Math.max(0, i + step[e.key]));
     setCh(DISPLAY_ORDER[j]);

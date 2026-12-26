@@ -35,6 +35,9 @@
 }
 
 *, *::before, *::after { box-sizing: inherit; }
+/* A <details> element's content sits in a box the rule above doesn't reach, so it would fall back to content-box and
+   everything inside Options (and the dialogs opened from there) would be sized differently from the same controls elsewhere. */
+details > * { box-sizing: border-box; }
 html { height: 100%; }
 /* One width and one side gutter for the header, every tab and the footer, so their edges line up. */
 :root { --page: 1680px; --gutter: clamp(12px, 2.5vw, 40px); }

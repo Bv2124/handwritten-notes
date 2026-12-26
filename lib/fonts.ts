@@ -12,6 +12,7 @@ import {
   Shadows_Into_Light,
   Zeyada,
 } from "next/font/google";
+import localFont from "next/font/local";
 
 // next/font downloads these at build time and serves them from your own site.
 // preload: false keeps the first page load light; each font loads when it is picked.
@@ -27,6 +28,8 @@ const patrick = Patrick_Hand({ weight: "400", subsets: ["latin"], preload: false
 const zeyada = Zeyada({ weight: "400", subsets: ["latin"], preload: false });
 const gochi = Gochi_Hand({ weight: "400", subsets: ["latin"], preload: false });
 const covered = Covered_By_Your_Grace({ weight: "400", subsets: ["latin"], preload: false });
+// Made in Write4U from a filled-in handwriting sheet, and shipped with the site.
+const cedric = localFont({ src: "../app/fonts/Cedric.otf", weight: "400", preload: false, display: "swap" });
 
 export type HandFont = {
   id: string;
@@ -54,4 +57,5 @@ export const HAND_FONTS: HandFont[] = [
   { id: "zeyada", label: "Zeyada", family: zeyada.style.fontFamily, scale: 1.28 },
   { id: "gochi", label: "Gochi Hand", family: gochi.style.fontFamily, scale: 0.95 },
   { id: "covered", label: "Covered By Your Grace", family: covered.style.fontFamily, scale: 1.15 },
+  { id: "cedric", label: "Cedric", family: cedric.style.fontFamily, scale: 1.0 },
 ];
