@@ -18,9 +18,7 @@ import {
   type Paper,
   type PageCache,
 } from "@/lib/handwriting";
-import { SAMPLE_TEXT } from "@/lib/sample";
-import { EXAM_TEXT } from "@/lib/samples/exam";
-import { DIP_TEXT } from "@/lib/samples/dip";
+import { SAMPLES, SAMPLE_TEXT, isSample } from "@/lib/samples";
 import { pdfFirstPage, pdfToText } from "@/lib/pdfImport";
 import { DOC_ACCEPT, docxToText } from "@/lib/docxImport";
 import { NOTES_KEY, PAPERS, type Identity, type Prefs, type Style } from "@/lib/prefs";
@@ -489,7 +487,7 @@ export default function HandwritingApp({ prefs, setPrefs, onManageData }: { pref
 
   /** Puts an example in the editor. Text you wrote yourself is only replaced after you say so. */
   async function loadExample(text: string, name: string) {
-    const mine = s.text.trim() && ![SAMPLE_TEXT, EXAM_TEXT, DIP_TEXT].some((x) => x.trim() === s.text.trim());
+    const mine = s.text.trim() && !isSample(s.text);
     if (mine && !(await askConfirm(`Replace your text with the ${name}? What is in the editor now will be lost.`, { ok: "Replace my text", cancel: "Keep my text", danger: true })))
       return;
     update({ text });
@@ -605,12 +603,25 @@ export default function HandwritingApp({ prefs, setPrefs, onManageData }: { pref
           </details>
           <div className="hint">
             <span className="row">
-              <button className="btn small" onClick={() => loadExample(EXAM_TEXT, "security exam example")}>
-                Example: security exam
-              </button>
-              <button className="btn small" onClick={() => loadExample(DIP_TEXT, "image processing exam example")}>
-                Example: image processing exam
-              </button>
+              <label className="ctl inline">
+                Example
+                <select
+                  value=""
+                  onChange={(e) => {
+                    const ex = SAMPLES.find((x) => x.id === e.target.value);
+                    if (ex) loadExample(ex.text, `example “${ex.label}”`);
+                  }}
+                >
+                  <option value="" disabled>
+                    Choose one…
+                  </option>
+                  {SAMPLES.map((x) => (
+                    <option key={x.id} value={x.id}>
+                      {x.label}
+                    </option>
+                  ))}
+                </select>
+              </label>
               <button className="btn small" onClick={() => pdfRef.current?.click()} disabled={busy}>
                 Import PDF or Word
               </button>
